@@ -7,7 +7,7 @@ androidGradlePlugin = "9.5.3"
 museGadget = "v0.10.1"
 coroutines = "1.11.0"
 junit = "4.13.2"
-json = "20240303"
+json = "20261213"
 webkit = "1.18.0"
 
 [libraries]
