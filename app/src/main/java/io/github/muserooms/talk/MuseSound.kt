@@ -5,7 +5,6 @@ import android.media.AudioManager
 import io.github.muserooms.muse.audio.AndroidSoundPlayer
 import io.github.muserooms.muse.audio.SoundPlayer
 import io.github.muserooms.muse.protocol.CommandFailure
-import io.github.muserooms.wake.VoiceRecorder
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
 
@@ -34,7 +33,7 @@ internal class MuseSound(
         override val interruptions get() = this@MuseSound.interruptions.get()
         override val state: SoundPlayer.State
             get() {
-                if (inCall() || voice.playing || VoiceRecorder.enrollment.active) return SoundPlayer.State.BUSY
+                if (inCall() || voice.playing) return SoundPlayer.State.BUSY
                 if (muted()) return SoundPlayer.State.MUTED
                 return synchronized(lock) {
                     current?.state?.takeIf { it != SoundPlayer.State.CLOSED } ?: SoundPlayer.State.IDLE
@@ -44,16 +43,10 @@ internal class MuseSound(
         override suspend fun play(mp3: ByteArray, limitMs: Int, beforeStart: () -> Unit): Int =
             obtain().play(mp3, limitMs) {
                 if (inCall()) throw CommandFailure("interrupted", "Call started")
-                notWhileRecording()
                 if (voice.playing) throw CommandFailure("busy", "Muse's voice is playing")
                 if (muted()) throw CommandFailure("muted", "Sound is muted")
                 beforeStart()
             }
-    }
-
-    /** The owner says their wake word for the training: any other sound would be recorded with it. */
-    fun notWhileRecording() {
-        if (VoiceRecorder.enrollment.active) throw CommandFailure("busy", RECORDING_VOICE)
     }
 
     fun muted(): Boolean {
@@ -71,9 +64,5 @@ internal class MuseSound(
             (closing as? Closeable)?.close()
         } catch (_: Exception) {
         }
-    }
-
-    private companion object {
-        const val RECORDING_VOICE = "The owner is recording their wake word just now, which takes about 3 minutes, so nothing may sound. Write in the chat, or try later"
     }
 }

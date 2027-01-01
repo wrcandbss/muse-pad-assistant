@@ -5,16 +5,13 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import io.github.muserooms.music.CallVolume
 
 /**
- * What Muse's voice and the chimes play as. On an Echo Show they have the voice call volume to
- * themselves, so that the music can go down while Muse talks ([CallVolume]). On a phone that sound
- * would come from the earpiece, so there Muse plays as media, like a video: from the speaker, at the media volume.
- * Not as an assistant: some phones give that a volume or a way out of its own.
+ * Plays Muse's voice and chimes through Android's standard media stream (`USAGE_MEDIA`)
+ * so physical volume keys and system media sliders control call volume directly on phones and tablets.
  */
 internal object VoiceOutput {
-    @Volatile var usage = AudioAttributes.USAGE_VOICE_COMMUNICATION
+    @Volatile var usage = AudioAttributes.USAGE_MEDIA
         private set
 
     /** Muse's volume is apart from the music's. */
@@ -25,8 +22,6 @@ internal object VoiceOutput {
         usage = usageFor(outputs.map { it.type }, context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY))
     }
 
-    /** [phone]: it can make calls, so it has an earpiece even if it does not list one. */
-    fun usageFor(outputs: List<Int>, phone: Boolean): Int =
-        if (phone || AudioDeviceInfo.TYPE_BUILTIN_EARPIECE in outputs) AudioAttributes.USAGE_MEDIA
-        else AudioAttributes.USAGE_VOICE_COMMUNICATION
+    fun usageFor(@Suppress("UNUSED_PARAMETER") outputs: List<Int>, @Suppress("UNUSED_PARAMETER") phone: Boolean): Int =
+        AudioAttributes.USAGE_MEDIA
 }

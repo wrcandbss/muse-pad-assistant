@@ -15,30 +15,11 @@ object OwnerAsk {
     @Volatile var voiceTarget: ((Answer) -> Unit)? = null
         set(value) { field = value; if (value != null) timing.asked() }
 
-    /** The question whether to make a phone call, which takes a yes or a no said aloud; null when none shows. */
-    @Volatile var callTarget: ((Boolean) -> Unit)? = null
-        set(value) { field = value; if (value != null) timing.asked() }
-
     /** Words from before a question came up do not answer it. */
     internal val timing = AnswerTiming { System.nanoTime() / 1_000_000 }
 
-    /**
-     * A yes or a no to making a phone call, or null. Only when nothing else is said: the owner's own request
-     * ("田中さんに電話かけて") can reach here a moment late, and must not be taken for the yes.
-     */
-    internal fun callAnswer(said: String): Boolean? {
-        val t = said.filterNot { it.isWhitespace() || it in "、。，,.!！?？「」" }.lowercase()
-        ChineseAnswers.yesOrNo(t)?.let { return it }
-        return if (t in CALL_YES) true else if (t in CALL_NO) false else null
-    }
-
     /** An answer said in the conversation while a question shows; true if it was one. */
     fun answerByVoice(said: String): Boolean {
-        callTarget?.let { target ->
-            val yes = callAnswer(said)?.takeIf { timing.counts() } ?: return false
-            android.os.Handler(android.os.Looper.getMainLooper()).post { target(yes) }
-            return true
-        }
         val target = voiceTarget ?: return false
         val answer = voiceAnswer(said)?.takeIf { timing.counts() } ?: return false
         android.os.Handler(android.os.Looper.getMainLooper()).post { target(answer) }

@@ -1,23 +1,45 @@
 package io.github.muserooms.talk
 
+import android.os.SystemClock
 import io.github.muserooms.muse.protocol.VoicePcmSource
-import io.github.muserooms.muse.wakeword.PreRollFrameBuffer
+import kotlinx.coroutines.CancellationException
 
+/**
+ * Feeds on-demand microphone frames to a call, muting the initial chime window so the start and
+ * ready earcons are not sent to Muse as speech.
+ */
 internal class CallInput(
-    private val buffer: PreRollFrameBuffer,
-    private val ready: kotlinx.coroutines.channels.ReceiveChannel<Unit>,
+    private val source: VoicePcmSource,
     private val active: () -> Boolean,
+    initialMuteUntilElapsedMs: Long = 0L,
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
 ) : VoicePcmSource {
-    override val realtime = true
-    // Both entry points rely on CallSilenceTimer. The independent wake guard can reject quiet speech.
+    @Volatile
+    private var muteUntilElapsedMs: Long = initialMuteUntilElapsedMs
+
+    override val realtime: Boolean get() = source.realtime
+    override val inputLatencyMs: Long get() = source.inputLatencyMs
     override val wakePreRollBytes: Int? get() = null
-    override fun backlogBytes() = buffer.backlogBytes()
+
+    override fun backlogBytes(): Int? = source.backlogBytes()
+
+    fun muteUntil(elapsedMs: Long) {
+        if (elapsedMs > muteUntilElapsedMs) {
+            muteUntilElapsedMs = elapsedMs
+        }
+    }
 
     override suspend fun nextFrame(): ByteArray? {
         while (active()) {
-            buffer.pollTriggeredFrame()?.let { return it }
-            // Sleep until the mic loop says a frame arrived (every 40 ms), not on a 10 ms poll.
-            kotlinx.coroutines.withTimeoutOrNull(80L) { ready.receive() }
+            val pcm = try {
+                source.nextFrame()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!active()) return null
+                throw e
+            } ?: return null
+            return if (elapsedMs() < muteUntilElapsedMs) ByteArray(pcm.size) else pcm
         }
         return null
     }

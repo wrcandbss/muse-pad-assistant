@@ -4,7 +4,6 @@ import io.github.muserooms.R
 import io.github.muserooms.muse.protocol.AvatarAssets
 import io.github.muserooms.muse.protocol.AvatarSync
 import io.github.muserooms.muse.protocol.GadgetStateStore
-import io.github.muserooms.room.PinnedNotes
 import io.github.muserooms.service.AppTexts
 import io.github.muserooms.service.ErrorSeverity
 import io.github.muserooms.service.MuseRoomsUiState
@@ -22,7 +21,6 @@ internal class SavedOwner(
     private val store: () -> GadgetStateStore?,
     private val storeDir: () -> File?,
     private val texts: AppTexts,
-    private val notes: PinnedNotes,
     /** Whether the app may use the microphone, or null before it has started. */
     private val micAllowed: () -> Boolean?,
     /** The control link is open, and is this owner's. */
@@ -93,7 +91,7 @@ internal class SavedOwner(
                 } else {
                     prev.avatarAssets
                 },
-                pinnedNotice = if (sameOwner) prev.pinnedNotice else notes.saved(ownerKey),
+                pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
                 transcriptText = if (sameOwner) prev.transcriptText else "",
                 linkStatusText = if (pairing == null) {
                     texts.get(R.string.status_unpaired, "Unpaired")

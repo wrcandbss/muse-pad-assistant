@@ -16,13 +16,10 @@ import io.github.muserooms.muse.protocol.CommandFailure
 import io.github.muserooms.service.ScreenControls
 import io.github.muserooms.talk.ChatAction
 import io.github.muserooms.talk.ChatTargets
-import io.github.muserooms.ui.mint
-import io.github.muserooms.update.AppUpdater
-import io.github.muserooms.wake.WakeWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/** The lists the settings' buttons open: the chat, the wake word, the phone and when updates install. */
+/** Dialog pickers opened from Settings (chat destination & new side chat creation). */
 internal class SettingsPickers(private val activity: Activity, private val scope: CoroutineScope, private val app: ScreenControls) {
     private var open: AlertDialog? = null
     val isShowing get() = open?.isShowing == true
@@ -33,9 +30,9 @@ internal class SettingsPickers(private val activity: Activity, private val scope
 
     private fun AlertDialog.Builder.showPicker() {
         open = show().apply {
-            getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(mint)
-            getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Color.WHITE)
-            getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(mint)
+            getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(0xFF5F8E65.toInt())
+            getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF7A7368.toInt())
+            getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(0xFF2C2824.toInt())
             setOnDismissListener { if (open === it) open = null }
         }
     }
@@ -58,7 +55,7 @@ internal class SettingsPickers(private val activity: Activity, private val scope
         val labels = (listOf(mainLabel) + chats.threads.keys.map {
             if (it == mainLabel) "$it (${activity.getString(R.string.chat_side_label)})" else it
         }).toTypedArray()
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
             .setTitle(activity.getString(R.string.dialog_chat_picker_title))
             .setSingleChoiceItems(labels, keys.indexOf(chats.selected)) { dialog, index ->
                 dialog.dismiss()
@@ -70,78 +67,12 @@ internal class SettingsPickers(private val activity: Activity, private val scope
         dropGoneChats(open, chats)
     }
 
-    /** What wakes Muse: "Hey Muse", or the word learned from the owner's voice. */
-    fun showWakeWord() {
-        val words = WakeWords.state.value
-        val labels = listOfNotNull(WakeWords.HEY_MUSE, words.own).map { activity.getString(R.string.settings_wake_quoted, it) }.toTypedArray()
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(activity.getString(R.string.settings_row_wake_word))
-            .setSingleChoiceItems(labels, if (words.useOwn) 1 else 0) { dialog, index ->
-                dialog.dismiss()
-                app.wake.useOwn(index == 1)
-            }
-            .setNegativeButton(activity.getString(R.string.dialog_cancel), null)
-            .showPicker()
-    }
-
-    /** Off or daily: whether a newer version installs by itself at the set hour. */
-    fun showAutoRepeat(onPicked: () -> Unit) {
-        val labels = arrayOf(activity.getString(R.string.settings_auto_update_off), activity.getString(R.string.settings_auto_update_daily))
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(activity.getString(R.string.settings_row_auto_update))
-            .setSingleChoiceItems(labels, if (AppUpdater.autoOn.value) 1 else 0) { dialog, index ->
-                dialog.dismiss()
-                AppUpdater.setAutoOn(index == 1)
-                onPicked()
-            }
-            .setNegativeButton(activity.getString(R.string.dialog_cancel), null)
-            .showPicker()
-    }
-
-    /** The hour of the day a newer version installs by itself (not during a call). */
-    fun showAutoUpdate(onPicked: () -> Unit) {
-        val u = AppUpdater
-        val hours = (0..23).toList()
-        val labels = hours.map { activity.getString(R.string.settings_auto_update_at, it) }.toTypedArray()
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(activity.getString(R.string.dialog_auto_update_title))
-            .setSingleChoiceItems(labels, hours.indexOf(u.autoHour.value).coerceAtLeast(0)) { dialog, index ->
-                dialog.dismiss()
-                u.setAutoHour(hours[index])
-                onPicked()
-            }
-            .setNegativeButton(activity.getString(R.string.dialog_cancel), null)
-            .showPicker()
-    }
-
-    /** Picks the device the switch waits for; [turnOn] also turns the switch on once one is picked. */
-    fun showPhone(turnOn: Boolean) {
-        val phones = app.phone.bonded()
-        val current = app.phone.address
-        val labels = phones.map { it.name }.toTypedArray()
-        val checked = phones.indexOfFirst { it.address.equals(current, ignoreCase = true) }
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(activity.getString(R.string.dialog_phone_title))
-            .apply { if (phones.isEmpty()) setMessage(activity.getString(R.string.dialog_phone_empty)) }
-            .setSingleChoiceItems(labels, checked) { dialog, index ->
-                dialog.dismiss()
-                app.phone.choose(phones[index])
-                if (turnOn) app.phone.setRequired(true)
-            }
-            // Pair a phone first in the Bluetooth settings; it then shows in this list.
-            .setNeutralButton(activity.getString(R.string.dialog_phone_bluetooth_settings)) { _, _ ->
-                activity.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-            }
-            .setNegativeButton(activity.getString(R.string.dialog_cancel), null)
-            .showPicker()
-    }
-
     private fun showNewChat(owner: String) {
         val input = EditText(activity).apply {
             hint = activity.getString(R.string.dialog_new_chat_hint)
             setSingleLine()
         }
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
             .setTitle(activity.getString(R.string.dialog_new_chat_title))
             .setMessage(activity.getString(R.string.dialog_new_chat_message, activity.getString(R.string.chat_first_message)))
             .setView(FrameLayout(activity).apply {

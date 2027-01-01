@@ -2,30 +2,19 @@ package io.github.muserooms.link
 
 import android.content.Context
 import io.github.muserooms.FakeContext
-import io.github.muserooms.FakePrefs
-import io.github.muserooms.FakeSealer
 import io.github.muserooms.command.Feature
 import io.github.muserooms.command.FeatureScope
 import io.github.muserooms.command.forgetEach
-import io.github.muserooms.command.MuseReadGate
-import io.github.muserooms.command.MuseReads
 import io.github.muserooms.muse.protocol.Command
 import io.github.muserooms.muse.protocol.GadgetStateStore
-import io.github.muserooms.phone.CallRecordings
-import io.github.muserooms.phone.CallSummary
-import io.github.muserooms.room.PinnedNotes
 import io.github.muserooms.service.MuseRoomsUiState
-import io.github.muserooms.voice.wakeFile
-import io.github.muserooms.wake.WakeWords
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -35,23 +24,6 @@ class OwnerDataTest {
     @get:Rule val temp = TemporaryFolder()
     private val app by lazy { FakeContext(temp.root) }
     private val state = MutableStateFlow(MuseRoomsUiState(pinnedNotice = "Dentist at 10"))
-    private val notes = PinnedNotes { app.prefs("pinned_notice") }
-    private val recordings by lazy { CallRecordings(File(temp.root, "call-recordings"), FakeSealer()) }
-    private val kept = CallSummary::class.java.getDeclaredField("kept").apply { isAccessible = true }
-    private var keptBefore: Any? = null
-
-    @Before fun start() {
-        keptBefore = kept.get(null)
-        kept.set(null, recordings)
-        MuseReadGate.load(FakePrefs())
-        WakeWords.attachForTest(app, FakeSealer())
-    }
-
-    @After fun stop() {
-        kept.set(null, keptBefore)
-        MuseReadGate.load(FakePrefs())
-        WakeWords.attachForTest(null)
-    }
 
     @Test fun theirFilesGoWithThePairingAndTheDevicesStay() {
         val store = GadgetStateStore(File(temp.root, "musegadget"), ownerData = OwnerData.files(temp.root))
@@ -67,22 +39,8 @@ class OwnerDataTest {
         assertTrue(devices.exists())
     }
 
-    @Test fun whatTheyAllowedAndRecordedGoesToo() {
-        notes.save("owner", "Dentist at 10")
-        MuseReads.entries.forEach { MuseReadGate.setAlways(it, true) }
-        recordings.save(System.currentTimeMillis(), 0, 60, byteArrayOf(1))
-        assertEquals(1, recordings.list().size)
-        File(temp.root, WakeWords.FILE).writeBytes(FakeSealer().seal(wakeFile()))
-        WakeWords.attachForTest(app, FakeSealer())
-        assertTrue(WakeWords.use(true))
-
-        OwnerData(state, notes, pause = {}).let { it.begin(app); runBlocking { it.forget(app) }; assertFalse(it.unfinished(app)) }
-        assertEquals("", notes.saved("owner"))
-        assertEquals("", state.value.pinnedNotice)
-        assertEquals(emptySet<MuseReads>(), MuseReadGate.always.value)
-        assertEquals(0, recordings.list().size)
-        assertEquals(WakeWords.HEY_MUSE, WakeWords.state.value.phrase)
-        assertFalse(File(temp.root, WakeWords.FILE).exists())
+    @Test fun whatTheyAllowedAndSavedGoesToo() {
+        OwnerData(state, pause = {}).let { it.begin(app); runBlocking { it.forget(app) }; assertFalse(it.unfinished(app)) }
     }
 
     /** Fails the first [times] that it is to forget. */
@@ -96,17 +54,17 @@ class OwnerDataTest {
         val first = Stubborn(2)
         val second = Stubborn(0)
         val waits = mutableListOf<Long>()
-        OwnerData(state, notes, listOf(first, second)) { waits += it }.forget(app)
+        OwnerData(state, listOf(first, second)) { waits += it }.forget(app)
         assertEquals(3, first.asked)
         assertEquals("what is gone is not asked again", 1, second.asked)
         assertEquals(listOf(1_000L, 10_000L), waits)
     }
 
     @Test fun killedMeanwhileItIsFinishedAtTheNextStart() = runBlocking {
-        val before = OwnerData(state, notes, emptyList())
+        val before = OwnerData(state, emptyList())
         assertFalse(before.unfinished(app))
         before.begin(app)
-        val next = OwnerData(state, notes, listOf(Stubborn(9))) { }
+        val next = OwnerData(state, listOf(Stubborn(9))) { }
         assertTrue(next.unfinished(app))
         // Also when a part of it never works: the next owner's things must not go at every start.
         next.forget(app)
@@ -118,18 +76,5 @@ class OwnerDataTest {
         val e = runCatching { runBlocking { forgetEach({ done += 1 }, { throw IOException("busy") }, { done += 3 }) } }.exceptionOrNull()
         assertEquals(listOf(1, 3), done)
         assertEquals("busy", e?.message)
-    }
-
-    @Test fun aPinnedNoteIsShownToItsOwnerOnly() {
-        notes.save("hanako", "Dentist at 10")
-        notes.save("taro", "Buy milk")
-        assertEquals("Dentist at 10", notes.saved("hanako"))
-        notes.save("hanako", "")
-        assertEquals("", notes.saved("hanako"))
-        assertEquals("Buy milk", notes.saved("taro"))
-        // Nobody is paired: nothing is kept or shown.
-        notes.save("", "Whose is this?")
-        assertEquals("", notes.saved(""))
-        assertEquals("", notes.saved(null))
     }
 }

@@ -8,7 +8,6 @@ import android.util.Log
 import android.view.Surface
 import io.github.muserooms.R
 import io.github.muserooms.admin.PreviewLocale
-import io.github.muserooms.admin.UiPreview
 import io.github.muserooms.audio.EarconPlayer
 import io.github.muserooms.command.CommandPermissions
 import io.github.muserooms.command.DeviceCommandHandler
@@ -17,6 +16,7 @@ import io.github.muserooms.command.Features
 import io.github.muserooms.command.MuseCommands
 import io.github.muserooms.command.matchesPairing
 import io.github.muserooms.command.oneRound
+import io.github.muserooms.input.KeyBinding
 import io.github.muserooms.link.AvatarRounds
 import io.github.muserooms.link.BlePairingRadio
 import io.github.muserooms.link.LinkCoordinator
@@ -36,22 +36,6 @@ import io.github.muserooms.muse.protocol.ServiceEvent
 import io.github.muserooms.muse.protocol.ServicePolicy
 import io.github.muserooms.muse.protocol.WaitReason
 import io.github.muserooms.muse.rtc.VideoCall
-import io.github.muserooms.muse.wakeword.PreRollFrameBuffer
-import io.github.muserooms.muse.wakeword.WakeSensitivity
-import io.github.muserooms.music.BluetoothMusic
-import io.github.muserooms.music.CallVolume
-import io.github.muserooms.music.MusicUnderTalk
-import io.github.muserooms.notice.NoticeControls
-import io.github.muserooms.notice.NoticeSender
-import io.github.muserooms.phone.BondedPhone
-import io.github.muserooms.phone.EchoPhone
-import io.github.muserooms.phone.MicLoan
-import io.github.muserooms.phone.OwnerPhone
-import io.github.muserooms.phone.PhoneCalls
-import io.github.muserooms.room.PinnedNotes
-import io.github.muserooms.room.ScreenRest
-import io.github.muserooms.room.Sensors
-import io.github.muserooms.room.WidgetControls
 import io.github.muserooms.screen.readScreenGeometry
 import io.github.muserooms.talk.ActiveCall
 import io.github.muserooms.talk.AndroidCallDevice
@@ -75,23 +59,14 @@ import io.github.muserooms.talk.MuseRing
 import io.github.muserooms.talk.MuseSound
 import io.github.muserooms.talk.MuseSpeech
 import io.github.muserooms.talk.MuseVoice
-import io.github.muserooms.talk.QuickRequests
+import io.github.muserooms.talk.PttRecorder
 import io.github.muserooms.talk.VmSessions
 import io.github.muserooms.talk.VoiceOutput
-import io.github.muserooms.update.AppUpdater
-import io.github.muserooms.update.UpdateMoment
-import io.github.muserooms.update.UpdateNews
-import io.github.muserooms.voice.VoiceEnrollment
-import io.github.muserooms.wake.AudioCaptureLoop
-import io.github.muserooms.wake.MicSharing
-import io.github.muserooms.wake.VoiceRecorder
-import io.github.muserooms.wake.VoiceTaking
-import io.github.muserooms.wake.WakeCallGuard
-import io.github.muserooms.wake.WakeSettings
-import io.github.muserooms.wake.WakeWords
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -110,8 +85,6 @@ object MuseRoomsRuntime {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + runtimeExceptionHandler)
     private val _state = MutableStateFlow(MuseRoomsUiState())
-    /** Pinged by the mic loop after each frame; a call's input waits on it. */
-    private val frameReady = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     val state: StateFlow<MuseRoomsUiState> = _state.asStateFlow()
     internal val commandPermissions = CommandPermissions()
 
@@ -141,10 +114,8 @@ object MuseRoomsRuntime {
 
     private val calls = ActiveCall()
     private val texts = AppTexts { appContext }
-    private val notes = PinnedNotes { appContext?.getSharedPreferences("pinned_notice", Context.MODE_PRIVATE) }
-    private val ownerData = OwnerData(_state, notes)
-    private val music = MusicUnderTalk(_state)
-    private val speech: MuseSpeech = MuseSpeech(_state, sound, MuseVoice, music, { appContext }, { isCallActive }, { phone.calls.ownerOnPhone })
+    private val ownerData = OwnerData(_state)
+    private val speech: MuseSpeech = MuseSpeech(_state, sound, MuseVoice, { appContext }, { isCallActive })
 
     private val links = LinkCoordinator(
         scope, { store }, { _state.value.linkConnected }, { isCallActive },
@@ -152,24 +123,20 @@ object MuseRoomsRuntime {
     )
 
     private val video = LiveVideo(_state) { isCallActive }
-    private val preRollBuffer = PreRollFrameBuffer()
-    private val wakeCalls = WakeCallGuard()
     private val callDevice = AndroidCallDevice { appContext }
+    private val pttRecorder = PttRecorder(scope) { callDevice.inputRate() }
+    @Volatile private var pttHoldActive = false
+    @Volatile private var pttSawSpeaking = false
+    private var pttAutoHangupJob: Job? = null
 
-    private val endCalls: EndCallSender = EndCallSender(scope, _state, { store }, { link.control }, wakeCalls, texts, { link.reconnect() })
+    private val endCalls: EndCallSender = EndCallSender(scope, _state, { store }, { link.control }, texts, { link.reconnect() })
 
     internal val link: MuseLink = MuseLink(scope, _state, this, { store }, { storeDir }, links, endCalls, texts, linkRoom())
     private val network: NetworkReturn = NetworkReturn(scope, _state, texts, { appContext }, link)
     private val avatars = AvatarRounds(scope, _state, this, { store }, { storeDir }, { appContext != null }, link)
-    private val notices = NoticeSender(scope, _state, { store }, link)
-    private val updateNews = UpdateNews(scope) { appContext }
-    private val rest = ScreenRest(_state, wakeCalls)
-    private val voiceTaking = VoiceTaking(_state, { isCallActive }, rest)
 
-    private val quick: QuickRequests = QuickRequests(scope, _state, calls, { call -> hangupCall("quick_action", expectedCall = call) }, { appContext }, ::runQuickCommand)
-
-    private val conversation: Conversation = Conversation(scope, _state, calls, { store }, conversationRoom(), callDevice, preRollBuffer, wakeCalls,
-        quick, endCalls, texts, { video.decoder.resetSession() }, ::callTalk)
+    private val conversation: Conversation = Conversation(scope, _state, calls, { store }, conversationRoom(), callDevice,
+        endCalls, texts, { video.decoder.resetSession() }, ::callTalk)
 
     private val ring: MuseRing = MuseRing(scope, _state, calls, ringRoom())
 
@@ -181,8 +148,8 @@ object MuseRoomsRuntime {
         override fun clearWifiWarning() = network.clearWarning()
         override fun serviceWaits(reason: WaitReason) = network.serviceWaits(reason)
         override fun mainChatNames() = this@MuseRoomsRuntime.mainChatNames()
-        override fun savedPinned(ownerKey: String) = notes.saved(ownerKey)
-        override fun connected(session: LinkSession, ownerKey: String) { avatars.fetch(); updateNews.tell(session, ownerKey) }
+        override fun savedPinned(ownerKey: String) = ""
+        override fun connected(session: LinkSession, ownerKey: String) { avatars.fetch() }
         override fun unpaired(hangupReason: String, message: String) = pairing.unpaired(hangupReason, message)
     }
 
@@ -204,8 +171,6 @@ object MuseRoomsRuntime {
     )
 
     private fun conversationRoom(): Conversation.Room = object : Conversation.Room {
-        override fun ownerOnPhone() = phone.calls.ownerOnPhone
-        override fun phoneAway() = phone.chosen.blocksTalk
         override fun refused() { _talkRefused.tryEmit(Unit) }
         override fun retryLink() = link.retryNow()
         override fun silence() { speech.stop(); sound.close() }
@@ -214,22 +179,19 @@ object MuseRoomsRuntime {
     }
 
     private fun ringRoom(): MuseRing.Room = object : MuseRing.Room {
-        override fun ownerOnPhone() = phone.calls.ownerOnPhone
-        override fun phoneAway() = phone.chosen.blocksTalk
         override fun startTalk(greeting: Boolean, answering: Boolean) = startVoiceCall(greeting = greeting, answering = answering)
         override fun hangUp(reason: String, expectedCall: Long?, chime: Boolean) = hangupCall(reason, expectedCall, chime)
         override fun stopVoice() = speech.stop()
     }
 
     private fun callWords(): CallTalk.Words = object : CallTalk.Words {
-        override fun endPhoneCall(said: String, callGen: Long) = phone.calls.endsCall(said, callGen)
         override fun changeChat(said: String) = chatByWords.take(said)
         override fun answerMuse(yes: Boolean?, callGen: Long) = ring.answered(yes, callGen)
         override fun hangUp(reason: String) = hangupCall(reason)
     }
 
     private fun callTalk(request: CallRequest): Conversation.Talk = CallTalk(
-        request, scope, _state, calls, links, { link.control }, endCalls, quick, callDevice, preRollBuffer, frameReady, callWords(),
+        request, scope, _state, calls, links, { link.control }, endCalls, callDevice, callWords(),
         newSessions = ::vmSessions, newCall = { it.open(video.decoder) }, resetVideo = { video.decoder.resetSession() },
     )
 
@@ -237,62 +199,6 @@ object MuseRoomsRuntime {
         request, _state, calls, links, { link.control }, texts, network::isOnline,
         refreshToken = { link.rotateToken(it).first }, retryLink = link::retryNow,
     )
-
-    private val micLoan = MicLoan()
-    private val phone: OwnerPhone = OwnerPhone(scope, _state, { appContext }, ::callPrefs, micLoan, phoneRoom())
-
-    private fun phoneRoom(): OwnerPhone.Room = object : OwnerPhone.Room {
-        override val inTalk get() = isCallActive
-        override fun startTalk() = startVoiceCall(wakeGeneration = wakeCalls.generation, inPhoneCall = true)
-        override fun hangUp(reason: String, expectedCall: Long?) = hangupCall(reason, expectedCall)
-        override fun stopVoice() = speech.stop()
-    }
-
-    @Volatile private var micSharing: MicSharing? = null
-    private val capture = AudioCaptureLoop(
-        micLoan,
-        scope, _state, preRollBuffer, wakeCalls, { isCallActive },
-        {
-            when {
-                calls.closingHolds() -> "call_closing"
-                endCalls.paused -> "end_unconfirmed"
-                VoiceRecorder.enrollment.active -> "voice_recording"
-                else -> null
-            }
-        },
-        { micSharing?.taken() == true },
-        { micSharing?.cameBack() == true },
-        { generation ->
-            if (!startVoiceCall(wakeGeneration = generation)) {
-                Log.i(TAG, "Wake word heard, no call started")
-                CallDiagnostics.note("wake heard, no call")
-            }
-        },
-        { frameReady.trySend(Unit) },
-        VoiceRecorder.enrollment::hear,
-        onWakeAlone = {
-            preRollBuffer.muteUntil(SystemClock.elapsedRealtime() + callDevice.startSoundMs())
-            EarconPlayer.playWakeChime()
-        },
-        onOverflow = {
-            hangupCall("input_overflow")
-            _state.update {
-                it.copy(
-                    errorSeverity = ErrorSeverity.NETWORK_WARNING,
-                    errorMessage = texts.get(R.string.error_input_overflow, "Recording buffer limit exceeded while waiting for call connection"),
-                )
-            }
-        },
-    )
-
-    private fun updateBusy(): Boolean = UpdateMoment.mustWait(
-        _state.value, isCallActive, callSoundHere = echoPhone?.talking == true, voiceRecording = VoiceRecorder.enrollment.active)
-
-    /** Installs a newer release now (Update in the settings); it waits for its [UpdateMoment]. */
-    suspend fun updateApp(): String = AppUpdater.update { updateBusy() }
-
-    /** The same for a press on the screen or for Muse: the screen says when it did not work. */
-    fun updateAppAsync() { scope.launch { AppUpdater.updateAsked { updateBusy() } } }
 
     private val isCallActive: Boolean
         get() = calls.active
@@ -307,27 +213,20 @@ object MuseRoomsRuntime {
                 appContext = PreviewLocale.wrap(ctx)
                 // Before anything tells Muse about the screen: the briefs and guides use its size.
                 readScreenGeometry(ctx)
+                KeyBinding.load(ctx)
                 EarconPlayer.loadClips(ctx)
-                WidgetControls.inCall = { _state.value.callPhase != CallPhase.IDLE }
                 Features.all.forEach { it.load(ctx) }
-                AppUpdater.load(ctx)
-                AppUpdater.start(scope) { updateBusy() }
                 VoiceOutput.choose(ctx)
-                CallVolume.recover(ctx)
-                CallVolume.makeRoom(ctx)
-                CallVolume.syncVoice(ctx)
                 network.watch(ctx)
                 scope.launch {
                     _state.collect {
                         oneRound(TAG, "following the conversation") {
-                            rest.follow(it)
-                            music.follow(ctx, it)
+                            followPttLifecycle(it)
                             // A Wi-Fi kick held back by a call runs once the call is over.
                             if (network.kickPending && it.callPhase == CallPhase.IDLE) network.tryKick()
                         }
                     }
                 }
-                scope.launch { music.followMusic(ctx) }
                 val dir = File(ctx.filesDir, "musegadget")
                 storeDir = dir
                 // Secrets sealed before the app was renamed move to the new key first.
@@ -347,15 +246,6 @@ object MuseRoomsRuntime {
         }
         refreshStateFromDisk()
         callPrefs()?.getInt("silence_length", 1)?.let { v -> _state.update { it.copy(silenceLength = v) } }
-        VoiceRecorder.initialize(ctx)
-        WakeWords.initialize(ctx)
-        wake.restore()
-        if (!phone.started) {
-            micSharing = MicSharing(ctx)
-            phone.start(ctx)
-        }
-        BluetoothMusic.start(ctx)
-        Sensors.start(ctx, scope)
         // Killed in the middle of it: the last owner's data goes now, once the features know where theirs is.
         if (ownerLeft) scope.launch { ownerData.forget(ctx) }
         ensureBackgroundLoops()
@@ -367,9 +257,6 @@ object MuseRoomsRuntime {
         val ctx = appContext ?: return
         val hasMic = ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         _state.update { it.copy(hasMicPermission = hasMic) }
-        if (hasMic) {
-            capture.ensureAudioLoop()
-        }
     }
 
     fun attachVideoSurface(surface: Surface?) {
@@ -402,7 +289,7 @@ object MuseRoomsRuntime {
         }
     }
 
-    private val savedOwner = SavedOwner(_state, { store }, { storeDir }, texts, notes, ::micAllowed, { link.isLive(it) }, ::mainChatNames)
+    private val savedOwner = SavedOwner(_state, { store }, { storeDir }, texts, ::micAllowed, { link.isLive(it) }, ::mainChatNames)
 
     fun refreshStateFromDisk() = savedOwner.show()
 
@@ -434,71 +321,145 @@ object MuseRoomsRuntime {
         _state.update { it.copy(silenceLength = v) }
     }
 
-    /** A call was refused because the device the owner set is not connected; the screen flashes red. */
+    /** A call was refused because Muse is unreachable; the screen flashes red. */
     private val _talkRefused = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val talkRefused: kotlinx.coroutines.flow.SharedFlow<Unit> = _talkRefused
 
-    /** False while anything else has the microphone. */
-    internal fun recordVoice(person: String, phrases: List<String>, count: Int): Boolean = voiceTaking.begin(person, phrases, count)
-    internal fun recordVoice(lines: List<VoiceEnrollment.Line>): Boolean = voiceTaking.begin(lines)
-    internal fun readyToRecordVoice(): Boolean = voiceTaking.possible
-
-    /** A message with a file to the chat this Echo Show talks in. */
+    /** A message with a file to the chat this device talks in. */
     internal suspend fun sendToChat(text: String, mime: String, name: String, bytes: ByteArray) {
         val session = link.control?.session ?: throw java.io.IOException("not connected to Muse")
         ChatFile.send(session, _state.value.chats?.threadId, text, mime, name, bytes)
     }
 
-    /** Phone calls on the Echo Show itself, or null where it cannot carry their sound. */
-    internal val echoPhone: EchoPhone? get() = phone.echo
-    /** By the wake word, or the button on the call card. */
-    fun talkInPhoneCall() = phone.calls.talkInCall()
-    fun setRecordCalls(on: Boolean) = phone.recordings.setAll(on)
-    internal suspend fun sendRecording(session: LinkSession, number: Int): JSONObject = phone.recordings.send(session, number)
-    internal fun callOutProblem(): String? = phone.calls.outProblem()
-    internal fun placeCall(digits: String) = phone.calls.place(digits)
-    internal fun onPhoneCalls(calls: PhoneCalls) = phone.onNoticedCalls(calls)
-    internal fun onPhoneConnection(address: String?, connected: Boolean) = phone.chosen.onConnection(address, connected)
-    fun phoneAddress(): String? = phone.chosen.address
-    internal fun phoneConnected(): Boolean = phone.chosen.connected
-    internal suspend fun phoneSignal(): Int? = phone.readSignal()
-    internal suspend fun reachPhone() = phone.reach()
-    fun ancsDump(): List<String> = phone.dump()
-    fun bondedPhones(): List<BondedPhone> = phone.bonded()
-    fun setPhoneRequired(on: Boolean) = phone.chosen.setRequired(on)
-    fun setPhoneAutoConnect(on: Boolean) = phone.chosen.setAutoConnect(on)
-    fun canReachPhone(): Boolean = phone.canReach()
-    fun setPhone(phone: BondedPhone?) = this.phone.chosen.choose(phone)
-
-    private val wake = WakeSettings(_state, ::callPrefs) { capture.restartAudioLoop() }
-    internal fun savedSensitivity(name: String?): WakeSensitivity = WakeSettings.savedSensitivity(name)
-    fun setWakeSensitivity(next: WakeSensitivity) = wake.setSensitivity(next)
-    internal fun useOwnWakeWord(own: Boolean): Boolean = wake.useOwn(own)
-    internal fun replaceOwnWakeWord(bytes: ByteArray) = wake.replaceOwn(bytes)
-    internal fun deleteOwnWakeWord() = wake.deleteOwn()
-
     internal fun pendingEndCallsFor(ownerKey: String, vmId: String) = endCalls.snapshot(ownerKey, vmId)
     internal fun enqueuePendingEndCall(ownerKey: String, vmId: String, callId: String, bodyBytes: ByteArray, autoFlush: Boolean = true) =
         endCalls.enqueue(ownerKey, vmId, callId, bodyBytes, autoFlush)
 
-    private val preview = UiPreview(scope, _state, texts, notes, { appContext }, object : UiPreview.Room {
-        override val phoneConnected get() = phone.chosen.connected
-        override fun hangUp(reason: String) = hangupCall(reason)
-        override fun showSaved() = refreshStateFromDisk()
-    })
-    fun applyUiPreview(mode: String) = preview.show(mode)
-
     /** Starts a conversation with Muse, see [Conversation.start]; false when none can start now. */
-    fun startVoiceCall(threadId: String? = null, wakeGeneration: Long? = null, greeting: Boolean = false, answering: Boolean = false, inPhoneCall: Boolean = false): Boolean =
-        conversation.start(threadId, wakeGeneration, greeting, answering, inPhoneCall)
+    fun startVoiceCall(threadId: String? = null, greeting: Boolean = false, answering: Boolean = false): Boolean =
+        conversation.start(threadId, greeting, answering)
 
-    /** Muse ran [name], see [QuickRequests.museRan]. */
-    internal fun museRanQuick(name: String) = quick.museRan(name)
+    /** Starts a walkie-talkie PTT turn using already-recorded 24 kHz PCM frames. */
+    fun startPttCall(frames: List<ByteArray>): Boolean {
+        if (frames.isEmpty()) return false
+        return conversation.start(pttFrames = frames)
+    }
+
+    /** Called on hardware key ACTION_DOWN so opening syllables are buffered right away. */
+    fun beginKeyHold() {
+        val st = _state.value
+        if (!st.isPaired || !st.hasMicPermission) return
+        if (st.callPhase != CallPhase.IDLE || st.museCalling) return
+        if (pttHoldActive) return
+        pttHoldActive = true
+        pttRecorder.start { rms, ms ->
+            if (_state.value.pttRecording) {
+                _state.update { it.copy(micRms = rms, pttDurationMs = ms) }
+            }
+        }
+    }
+
+    /** Promoted to PTT hold once the key stays down past the long-press threshold. */
+    fun promoteKeyHoldToPtt() {
+        dismissCallPreview()
+        val st = _state.value
+        if (!st.isPaired) return
+        if (!st.hasMicPermission) {
+            _state.update { it.copy(errorSeverity = ErrorSeverity.NETWORK_WARNING, errorMessage = "请先授予麦克风权限") }
+            return
+        }
+        if (st.callPhase != CallPhase.IDLE) {
+            hangupCall("ptt_override", chime = false)
+        }
+        if (!pttHoldActive) {
+            pttHoldActive = true
+            pttRecorder.start { rms, ms ->
+                if (_state.value.pttRecording) {
+                    _state.update { it.copy(micRms = rms, pttDurationMs = ms) }
+                }
+            }
+        }
+        EarconPlayer.playReadyChime()
+        _state.update { it.copy(pttRecording = true, pttDurationMs = 0L, micRms = 0, callFailure = null) }
+    }
+
+    /** Hardware key released after entering PTT hold: free mic immediately and send speech. */
+    fun finishPttHold() {
+        pttHoldActive = false
+        val frames = pttRecorder.finishAndTake()
+        _state.update { it.copy(pttRecording = false, pttDurationMs = 0L, micRms = 0) }
+        if (frames.size >= 8) {
+            startPttCall(frames)
+        }
+    }
+
+    /** Short press (< long-press threshold): toggle live continuous call or answer Muse's call. */
+    fun cancelKeyHoldAndShortPress() {
+        pttHoldActive = false
+        pttRecorder.stopAndDiscard()
+        _state.update { it.copy(pttRecording = false, pttDurationMs = 0L) }
+        onShortKeyPress()
+    }
+
+    fun cancelKeyHoldOnly() {
+        pttHoldActive = false
+        pttRecorder.stopAndDiscard()
+        _state.update { it.copy(pttRecording = false, pttDurationMs = 0L) }
+    }
+
+    fun onShortKeyPress() {
+        dismissCallPreview()
+        val st = _state.value
+        when {
+            st.museCalling -> answerMuseCall()
+            st.callPhase != CallPhase.IDLE || isCallActive -> hangupCall("key_short_press")
+            else -> startVoiceCall()
+        }
+    }
+
+    private fun followPttLifecycle(st: MuseRoomsUiState) {
+        if (!st.pttMode || st.callPhase == CallPhase.IDLE) {
+            pttSawSpeaking = false
+            pttAutoHangupJob?.cancel()
+            pttAutoHangupJob = null
+            return
+        }
+        if (st.callPhase == CallPhase.SPEAKING) {
+            pttSawSpeaking = true
+            pttAutoHangupJob?.cancel()
+            pttAutoHangupJob = null
+        } else if (pttSawSpeaking && st.callPhase == CallPhase.LISTENING && pttAutoHangupJob?.isActive != true) {
+            val expectedGen = calls.gen
+            pttAutoHangupJob = scope.launch {
+                delay(1_600L)
+                val cur = _state.value
+                if (cur.pttMode && cur.callPhase == CallPhase.LISTENING) {
+                    hangupCall("ptt_complete", expectedCall = expectedGen, chime = false)
+                }
+            }
+        }
+    }
 
     fun bargeInCall() = conversation.bargeIn()
 
     fun hangupCall(reason: String = "user_hangup", expectedCall: Long? = null, chime: Boolean = true): Unit =
         conversation.hangUp(reason, expectedCall, chime)
+
+    fun toggleCallPreview() {
+        _state.update { it.copy(previewCallCard = !it.previewCallCard) }
+    }
+
+    fun dismissCallPreview() {
+        _state.update { if (it.previewCallCard) it.copy(previewCallCard = false) else it }
+    }
+
+    fun showPinnedNotice(text: String) {
+        _state.update { it.copy(pinnedNotice = text.trim().take(200)) }
+    }
+
+    fun dismissPinnedNotice() {
+        _state.update { if (it.pinnedNotice.isNotEmpty()) it.copy(pinnedNotice = "") else it }
+    }
 
     private fun resumeAfterCall(delayMs: Long) {
         if (_state.value.isPaired && _state.value.linkConnected) {
@@ -510,15 +471,8 @@ object MuseRoomsRuntime {
     private fun ensureBackgroundLoops() {
         link.ensureService()
         avatars.ensureLoop()
-        notices.ensureLoop()
-        phone.chosen.ensureReachLoop()
-        if (_state.value.hasMicPermission) {
-            capture.ensureAudioLoop()
-        }
     }
 
-    fun sendNoticeNow(n: NoticeControls.Notice) = notices.sendNow(n)
-    fun setResting(on: Boolean, listens: Boolean = false) = rest.set(on, listens)
     fun reconnectNow() = link.reconnectNow()
 
     internal fun levelForPercent(percent: Int, max: Int): Int = (percent * max / 100.0).roundToInt()
@@ -544,23 +498,18 @@ object MuseRoomsRuntime {
     private val chatMove = ChatMove(scope, _state, ChatMoveRoom(calls, links, conversation))
     private val chatByWords = ChatByWords(scope, _state, chat, chatMove, ::mainChatNames)
 
-    private val deviceCommands = DeviceCommandHandler(_state, { store }, { appContext }, sound::close, notes::save)
+    private val deviceCommands = DeviceCommandHandler(_state, { store }, { appContext }, sound::close)
 
     private val commands: MuseCommands = MuseCommands({ store }, { appContext }, commandPermissions, ChatCommands(_state, chat, texts, chatMove), deviceCommands, commandsRoom())
 
     private fun commandsRoom(): MuseCommands.Room = object : MuseCommands.Room {
-        override val takesCalls get() = echoPhone != null
         override suspend fun speak(session: LinkSession, path: String, onlyIf: (() -> Boolean)?) = speech.speak(session, path, onlyIf)
         override suspend fun ring(topic: String, speak: suspend (onlyIf: () -> Boolean) -> Unit) = ring.call(topic, speak)
-        override fun updateApp() = updateAppAsync()
-        override fun ran(name: String) = museRanQuick(name)
+        override fun ran(name: String) = Unit
     }
 
     internal fun buildDeviceCommands(session: LinkSession, ownerKey: String, player: SoundPlayer): List<Command> =
         commands.build(session, ownerKey, player)
-
-    /** One the device runs itself, for a quick action. */
-    private fun runQuickCommand(name: String, params: JSONObject, ownerKey: String) { deviceCommands.executeDeviceCommand(name, params, ownerKey, quick = true) }
 
     internal fun executeDeviceCommand(
         name: String,

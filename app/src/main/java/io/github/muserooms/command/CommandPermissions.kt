@@ -35,29 +35,13 @@ internal class CommandPermissions {
                 return when (e.code) {
                     REQUIRED -> AppStrings.get(context, R.string.perm_denied, "Canceled because permission was not granted")
                     "unpaired" -> AppStrings.get(context, R.string.perm_unpaired, "Canceled because pairing changed")
-                    "no_active_media_session" -> AppStrings.get(context, R.string.perm_no_media, "No controllable music app is active")
                     else -> AppStrings.get(context, R.string.perm_failed, "Could not complete the action. Please try again")
                 }
             } catch (_: RuntimeException) {
                 return AppStrings.get(context, R.string.perm_failed, "Could not complete the action. Please try again")
             }
-            if (payload.optString("result") == "already in requested state") {
-                return if (name == "media.play") {
-                    AppStrings.get(context, R.string.perm_already_playing, "Already playing")
-                } else {
-                    AppStrings.get(context, R.string.perm_already_paused, "Already paused")
-                }
-            }
             return when (name) {
                 "display.set_brightness" -> AppStrings.format(context, R.string.perm_brightness_set, "Screen brightness set to %1\$d%%", percent ?: 0)
-                "media.now_playing" -> listOf(payload.optString("title"), payload.optString("artist"))
-                    .filter { it.isNotBlank() }.joinToString("  /  ")
-                    .ifEmpty { AppStrings.get(context, R.string.perm_no_track_info, "No track title or artist information") }
-                "media.play" -> AppStrings.get(context, R.string.perm_play_sent, "Requested playback")
-                "media.pause" -> AppStrings.get(context, R.string.perm_pause_sent, "Requested pause")
-                "media.next" -> AppStrings.get(context, R.string.perm_next_sent, "Requested next track")
-                "media.previous" -> AppStrings.get(context, R.string.perm_previous_sent, "Requested previous track")
-                "media.restart" -> AppStrings.get(context, R.string.perm_restart_sent, "Requested the track from the start")
                 else -> error("Unexpected command: $name")
             }
         }

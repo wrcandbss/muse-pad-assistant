@@ -7,19 +7,30 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import io.github.muserooms.R
 import io.github.muserooms.ui.MainActivity
+import io.github.muserooms.ui.overlay.CallOverlayWindow
+import io.github.muserooms.ui.overlay.NoticeOverlayWindow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 class MuseRoomsService : Service() {
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var overlay: CallOverlayWindow? = null
+    private var noticeOverlay: NoticeOverlayWindow? = null
+    private var micForeground = false
+
     override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>) {
         CallDiagnostics.snapshot().forEach { writer.println(it) }
-        MuseRoomsRuntime.ancsDump().forEach { writer.println(it) }
     }
 
     companion object {
@@ -37,33 +48,62 @@ class MuseRoomsService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        toForeground()
+        toForeground(withMic = false)
         MuseRoomsRuntime.initialize(this)
+        overlay = CallOverlayWindow(this).also { it.start() }
+        noticeOverlay = NoticeOverlayWindow(this).also { it.start() }
+        uiScope.launch {
+            MuseRoomsRuntime.state
+                .map { it.pttRecording || it.callPhase != CallPhase.IDLE }
+                .distinctUntilChanged()
+                .collect { activeMic ->
+                    if (activeMic != micForeground) {
+                        toForeground(withMic = activeMic)
+                    }
+                }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Started again once the microphone is allowed or the screen is open: it may be used from then on.
-        toForeground()
+        toForeground(withMic = micForeground)
         MuseRoomsRuntime.initialize(this)
         MuseRoomsRuntime.refreshPermissions()
         return START_STICKY
     }
 
     /**
-     * From Android 14 on, a service that names the microphone stops the app when the microphone is not allowed yet,
-     * or when nothing of the app is on the screen, as after a boot.
+     * Keeps the connection to Muse alive without holding the microphone in the background.
+     * Elevates to `FOREGROUND_SERVICE_TYPE_MICROPHONE` only while PTT recording or a call is active.
      */
-    private fun toForeground() {
+    private fun toForeground(withMic: Boolean) {
+        micForeground = withMic
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return startForeground(NOTIFICATION_ID, notification)
-        val special = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        val allowed = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (allowed && runCatching { startForeground(NOTIFICATION_ID, notification, special or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) }
-                .onFailure { Log.i("MuseRooms", "the service waits for the microphone: ${it.javaClass.simpleName}") }.isSuccess) return
-        startForeground(NOTIFICATION_ID, notification, special)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            startForeground(NOTIFICATION_ID, notification)
+            return
+        }
+        val fgsType = if (withMic && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        if (fgsType != 0) startForeground(NOTIFICATION_ID, notification, fgsType)
+        else startForeground(NOTIFICATION_ID, notification)
     }
 
     override fun onDestroy() {
+        noticeOverlay?.stop()
+        noticeOverlay = null
+        overlay?.stop()
+        overlay = null
+        uiScope.cancel()
         MuseRoomsRuntime.closeSoundPlayer()
         super.onDestroy()
     }

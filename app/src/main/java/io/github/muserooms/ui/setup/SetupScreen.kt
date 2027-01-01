@@ -4,8 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Outline
-import android.graphics.drawable.BitmapDrawable
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -14,38 +15,29 @@ import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import io.github.muserooms.R
 import io.github.muserooms.link.PairingControls
-import io.github.muserooms.screen.ScreenGeometry
 import io.github.muserooms.service.MuseRoomsUiState
-import io.github.muserooms.ui.MUSE_BLUE
 import io.github.muserooms.ui.StillPicture
-import io.github.muserooms.ui.label
-import io.github.muserooms.ui.place
-import io.github.muserooms.ui.roundButton
-import io.github.muserooms.ui.roundedBg
+import io.github.muserooms.ui.overlay.WarmOverlayTheme
 import kotlinx.coroutines.flow.StateFlow
 
 /** What the setup needs of the screen it covers. */
 internal interface SetupHost {
     val pinIsSet: Boolean
-    /** Somebody uses the screen. */
     fun touched()
     fun enterToken()
     fun setNewPin(onSet: () -> Unit)
 }
 
-private const val DONE_COLUMN = 220
-
 /**
- * Setup in four screens: the SDK token, pairing with the Muse app, the passcode, and done. The
- * same ground and buttons as the settings; a bar at the top shows how far along it is.
- * [render] shows the step the state is at.
+ * Setup in four screens: SDK token, pairing, passcode, and done.
+ * Rendered natively at device dp/sp in the warm-ivory ("素笺浅米") card theme.
  */
 internal class SetupScreen(
     private val context: Context,
-    private val geo: ScreenGeometry,
-    museMark: Bitmap,
     private val still: StillPicture,
     private val host: SetupHost,
     private val state: StateFlow<MuseRoomsUiState>,
@@ -53,23 +45,40 @@ internal class SetupScreen(
 ) {
     private val progress = SetupProgress(context, pairing)
 
-    private val bar = LinearLayout(context).apply { gravity = Gravity.CENTER }
-    private val closeButton = context.roundButton(R.drawable.ic_close, context.getString(R.string.cd_back_to_standby)) {
-        // Closing what an update added counts as seen: it is not offered again.
-        if (progress.forUpdate) progress.finish() else pairing.openSetupStep(null)
-    }
-    private val header = text(17, 0xFF8FA3CC.toInt(), bold = true)
-    private val title = text(32, Color.WHITE, bold = true)
-    private val status = text(20, 0xFFD4DAEF.toInt())
-    private val helpTitle = text(17, 0xFF8FA3CC.toInt(), bold = true)
-    private val help = text(18, 0xFFD4DAEF.toInt())
-    private val secondaryButton = context.label("", 20, true).apply {
-        background = roundedBg(0x12FFFFFF, 28f, 0x2BFFFFFF, 1)
-        setPadding(28, 0, 28, 0)
-    }
-    private val primaryButton = context.label("", 20, true).apply { setPadding(32, 0, 32, 0) }
+    private fun dp(v: Int): Int = WarmOverlayTheme.dp(context, v)
+    private fun dpf(v: Float): Float = WarmOverlayTheme.dpf(context, v)
 
-    // The owner's Muse in a round frame on the done screen.
+    private val bar = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val closeButton = ImageView(context).apply {
+        setImageResource(R.drawable.ic_close)
+        setColorFilter(WarmOverlayTheme.ICON_MUTED)
+        setPadding(dp(9), dp(9), dp(9), dp(9))
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xFFE6DFD2.toInt())
+            setStroke(dp(1), 0x80FFFFFF.toInt())
+        }
+        contentDescription = context.getString(R.string.cd_back_to_standby)
+        setOnClickListener {
+            if (progress.forUpdate) progress.finish() else pairing.openSetupStep(null)
+        }
+    }
+
+    private val header = text(13f, WarmOverlayTheme.TEXT_SECONDARY, medium = true)
+    private val title = text(24f, WarmOverlayTheme.TEXT_PRIMARY, medium = true)
+    private val status = text(15f, 0xFF4F4942.toInt())
+    private val helpTitle = text(13f, WarmOverlayTheme.ICON_MUTED, medium = true)
+    private val help = text(14f, WarmOverlayTheme.TEXT_SECONDARY)
+
+    private val secondaryButton = buttonView(primary = false)
+    private val primaryButton = buttonView(primary = true)
+
+    private var lastRawBitmap: Bitmap? = null
+    private var circularAvatar: Bitmap? = null
+
     private val avatarImage = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
         outlineProvider = object : ViewOutlineProvider() {
@@ -77,45 +86,107 @@ internal class SetupScreen(
         }
         clipToOutline = true
     }
-    private val avatar = FrameLayout(context).apply {
+    private val avatarFrame = FrameLayout(context).apply {
         visibility = View.GONE
+        val whiteBorder = dp(4)
+        val innerWhite = FrameLayout(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+            setPadding(whiteBorder, whiteBorder, whiteBorder, whiteBorder)
+            addView(avatarImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(0x12FFFFFF)
-            setStroke(4, MUSE_BLUE)
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(2), WarmOverlayTheme.RING_IDLE)
         }
-        setPadding(8, 8, 8, 8)
-        addView(avatarImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        addView(innerWhite, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
-    val view = FrameLayout(context).apply {
+    val view: FrameLayout = FrameLayout(context).apply {
         visibility = View.GONE
-        setBackgroundColor(0xFF11172E.toInt())
+        setBackgroundColor(0xFFEAE4D8.toInt())
         isClickable = true
-        place(ImageView(context).apply {
-            setImageBitmap(museMark)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }, geo.mark.x, geo.mark.y, geo.mark.w, geo.mark.h)
-        repeat(SETUP_STEPS) { i ->
-            bar.addView(View(context), LinearLayout.LayoutParams(72, 6).apply { if (i > 0) marginStart = 10 })
-        }
-        place(bar, (geo.designW - 300) / 2, 44, 300, 6)
-        place(closeButton, geo.designW - 94, 24, 54, 54)
-        val textW = geo.designW - 96
-        place(header, 48, 92, textW, 26)
-        place(title, 48, 120, textW, 46)
-        place(status, 48, 174, textW, 64)
-        place(helpTitle, 48, 246, textW, 26)
-        place(help, 48, 274, textW, 100)
-        val actions = LinearLayout(context).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
-        actions.addView(secondaryButton, LinearLayout.LayoutParams(WRAP_CONTENT, 56).apply { marginEnd = 14 })
-        actions.addView(primaryButton, WRAP_CONTENT, 56)
-        place(actions, 48, geo.designH - 92, textW, 56)
-        // Centred over the done button, which takes the column's width on that screen.
-        place(avatar, geo.designW - 48 - DONE_COLUMN / 2 - 92, 124, 184, 184)
     }
 
-    /** Shows, once per start, the screens an update added. */
+    init {
+        repeat(SETUP_STEPS) { i ->
+            bar.addView(View(context), LinearLayout.LayoutParams(dp(56), dp(6)).apply {
+                if (i > 0) marginStart = dp(8)
+            })
+        }
+
+        val topRow = FrameLayout(context).apply {
+            addView(bar, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL))
+            addView(closeButton, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.END or Gravity.CENTER_VERTICAL))
+        }
+
+        val helpBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpf(16f)
+                setColor(0xFFEFEAE0.toInt())
+            }
+            addView(helpTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(help, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+        }
+
+        val leftCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+            addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+            addView(helpBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
+        }
+
+        val middleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(leftCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(avatarFrame, LinearLayout.LayoutParams(dp(148), dp(148)).apply { marginStart = dp(28) })
+        }
+
+        val bodyScroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(middleRow, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+
+        val actionsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            addView(secondaryButton, LinearLayout.LayoutParams(WRAP_CONTENT, dp(44)).apply { marginEnd = dp(12) })
+            addView(primaryButton, LinearLayout.LayoutParams(WRAP_CONTENT, dp(44)))
+        }
+
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(32), dp(28), dp(32), dp(28))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpf(28f)
+                setColor(0xFFF7F4EC.toInt())
+                setStroke(dp(1), Color.WHITE)
+            }
+            elevation = dpf(8f)
+            addView(topRow, LinearLayout.LayoutParams(MATCH_PARENT, dp(40)))
+            addView(bodyScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply {
+                topMargin = dp(18)
+                bottomMargin = dp(18)
+            })
+            addView(actionsRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+
+        val cardMaxW = dp(760).coerceAtMost(context.resources.displayMetrics.widthPixels - dp(48))
+        val cardMaxH = dp(480).coerceAtMost(context.resources.displayMetrics.heightPixels - dp(48))
+        view.addView(card, FrameLayout.LayoutParams(cardMaxW, cardMaxH, Gravity.CENTER))
+    }
+
     fun offerNew(st: MuseRoomsUiState) = progress.offerNew(st)
 
     fun render(st: MuseRoomsUiState) {
@@ -124,7 +195,11 @@ internal class SetupScreen(
         if (step > SETUP_STEPS) still.follow(st.avatarAssets)
         renderAvatar(still.bitmap?.takeIf { step > SETUP_STEPS })
         for (i in 0 until bar.childCount) {
-            bar.getChildAt(i).background = roundedBg(if (i < step) MUSE_BLUE else 0x2BFFFFFF, 3f)
+            bar.getChildAt(i).background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpf(3f)
+                setColor(if (i < step) WarmOverlayTheme.BTN_ANSWER_BG else 0xFFDDD6C7.toInt())
+            }
         }
         header.text = when {
             step > SETUP_STEPS -> context.getString(R.string.setup_done_header)
@@ -140,11 +215,16 @@ internal class SetupScreen(
     }
 
     private fun renderAvatar(picture: Bitmap?) {
-        if (avatarImage.drawable == null || (avatarImage.drawable as? BitmapDrawable)?.bitmap !== picture) {
-            avatarImage.setImageBitmap(picture)
+        if (picture == null) {
+            avatarFrame.visibility = View.GONE
+            return
         }
-        avatar.visibility = if (picture != null) View.VISIBLE else View.GONE
-        primaryButton.minWidth = if (picture != null) DONE_COLUMN else 0
+        if (picture !== lastRawBitmap) {
+            lastRawBitmap = picture
+            circularAvatar = WarmOverlayTheme.cropCircleBitmap(picture)
+            avatarImage.setImageBitmap(circularAvatar)
+        }
+        avatarFrame.visibility = View.VISIBLE
     }
 
     private fun renderToken(st: MuseRoomsUiState) {
@@ -209,8 +289,17 @@ internal class SetupScreen(
 
     private fun primary(text: Int, filled: Boolean = true, action: () -> Unit) = primaryButton.apply {
         this.text = context.getString(text)
-        background = if (filled) roundedBg(MUSE_BLUE, 28f) else roundedBg(0x12FFFFFF, 28f, 0x2BFFFFFF, 1)
-        setTextColor(Color.WHITE)
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpf(22f)
+            if (filled) {
+                setColor(WarmOverlayTheme.BTN_ANSWER_BG)
+            } else {
+                setColor(0xFFEFEAE0.toInt())
+                setStroke(dp(1), 0x33C45249)
+            }
+        }
+        setTextColor(if (filled) Color.WHITE else 0xFFC45249.toInt())
         setOnClickListener { host.touched(); action() }
     }
 
@@ -220,11 +309,32 @@ internal class SetupScreen(
         setOnClickListener { host.touched(); action() }
     }
 
-    private fun noSecondary() { secondaryButton.visibility = View.GONE }
+    private fun noSecondary() {
+        secondaryButton.visibility = View.GONE
+    }
 
-    private fun text(size: Int, color: Int, bold: Boolean = false) = context.label("", size, bold).apply {
-        gravity = Gravity.START or Gravity.TOP
+    private fun buttonView(primary: Boolean) = TextView(context).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        setPadding(dp(22), 0, dp(22), 0)
+        if (!primary) {
+            setTextColor(WarmOverlayTheme.TEXT_PRIMARY)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpf(22f)
+                setColor(0xFFE8E1D4.toInt())
+                setStroke(dp(1), 0x1F2C2824)
+            }
+        }
+    }
+
+    private fun text(sp: Float, color: Int, medium: Boolean = false) = TextView(context).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         setTextColor(color)
-        setLineSpacing(6f, 1f)
+        if (medium) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        gravity = Gravity.START or Gravity.TOP
+        setLineSpacing(0f, 1.4f)
     }
 }

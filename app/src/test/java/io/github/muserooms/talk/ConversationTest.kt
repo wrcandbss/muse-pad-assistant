@@ -4,11 +4,10 @@ import io.github.muserooms.muse.protocol.GadgetStateStore
 import io.github.muserooms.muse.protocol.HttpStatusException
 import io.github.muserooms.muse.protocol.SavedPairing
 import io.github.muserooms.muse.protocol.VoicePcmSink
-import io.github.muserooms.muse.wakeword.PreRollFrameBuffer
+import io.github.muserooms.muse.protocol.VoicePcmSource
 import io.github.muserooms.service.AppTexts
 import io.github.muserooms.service.CallPhase
 import io.github.muserooms.service.MuseRoomsUiState
-import io.github.muserooms.wake.WakeCallGuard
 import java.io.IOException
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
@@ -35,6 +34,7 @@ internal class FakeCallDevice(private val steps: MutableList<String>) : CallDevi
     }
 
     var onOpenSpeaker = {}
+    var onOpenMic = {}
 
     override fun startSoundMs() = 340L
     override fun playStart() { steps += "start sound" }
@@ -47,6 +47,15 @@ internal class FakeCallDevice(private val steps: MutableList<String>) : CallDevi
         onOpenSpeaker()
         return CallDevice.Speaker(Sink()) { steps += "close speaker" }
     }
+    override fun openMic(): CallDevice.Mic {
+        steps += "open mic"
+        onOpenMic()
+        val source = object : VoicePcmSource {
+            override val realtime = true
+            override suspend fun nextFrame(): ByteArray? = null
+        }
+        return CallDevice.Mic(source) { steps += "close mic" }
+    }
 }
 
 class ConversationTest {
@@ -58,26 +67,20 @@ class ConversationTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val state = MutableStateFlow(MuseRoomsUiState())
     private val calls = ActiveCall { now }
-    private val wakeCalls = WakeCallGuard()
     private val texts = AppTexts { null }
     private val room = FakeRoom()
     private var talk: suspend (CallRequest) -> Unit = {}
     private val conversation = Conversation(
-        scope, state, calls, { store }, room, FakeCallDevice(steps), PreRollFrameBuffer(), wakeCalls,
-        QuickRequests(scope, state, calls, {}, { null }, { _, _, _ -> }, { now }),
-        EndCallSender(scope, state, { store }, { null }, wakeCalls, texts, {}),
+        scope, state, calls, { store }, room, FakeCallDevice(steps),
+        EndCallSender(scope, state, { store }, { null }, texts, {}),
         texts, resetVideo = {}, newTalk = { FakeTalk(it) }, elapsedMs = { now },
     )
 
     private val failures = mutableListOf<CallFailure>()
 
     private inner class FakeRoom : Conversation.Room {
-        var onPhone = false
-        var away = false
         var refusals = 0
         var whileSilencing = {}
-        override fun ownerOnPhone() = onPhone
-        override fun phoneAway() = away
         override fun refused() { refusals++ }
         override fun retryLink() { steps += "retry link" }
         override fun silence() { steps += "silence"; whileSilencing() }
@@ -110,19 +113,6 @@ class ConversationTest {
         assertFalse(conversation.start())
         now += 1_000L
         assertTrue(conversation.start())
-    }
-
-    @Test fun afterTheWakeWordNoSoundCutsWhatIsSaid() {
-        assertTrue(conversation.start(wakeGeneration = wakeCalls.generation))
-        assertFalse("start sound" in steps)
-    }
-
-    @Test fun aWakeWordHeardBeforeAChangeStartsNothing() {
-        val heard = wakeCalls.generation
-        wakeCalls.reset()
-        assertFalse(conversation.start(wakeGeneration = heard))
-        assertFalse(calls.active)
-        assertTrue(steps.isEmpty())
     }
 
     @Test fun hangingUpWhileItConnectsClosesItOnce() {
@@ -234,17 +224,6 @@ class ConversationTest {
         assertNull(state.value.callFailure)
     }
 
-    @Test fun thePhoneComesFirstUnlessItsCallIsHeld() {
-        room.onPhone = true
-        assertFalse(conversation.start())
-        assertEquals(1, room.refusals)
-        assertTrue(conversation.start(inPhoneCall = true))
-        now += 1_000L
-        room.away = true
-        assertFalse(conversation.start(inPhoneCall = true))
-        assertEquals(2, room.refusals)
-    }
-
     @Test fun withoutTheLinkItTriesAgainOnlyWithANetwork() {
         state.update { it.copy(linkConnected = false) }
         assertFalse(conversation.start())
@@ -254,11 +233,8 @@ class ConversationTest {
         assertEquals(listOf("retry link"), steps)
     }
 
-    @Test fun aTapEndsMusesRingAndTheWakeWordKeepsIt() {
+    @Test fun aTapEndsMusesRingAndAnsweringKeepsIt() {
         state.update { it.copy(museCalling = true) }
-        conversation.start(wakeGeneration = wakeCalls.generation)
-        assertTrue(state.value.museCalling)
-        now += 1_000L
         conversation.start(answering = true)
         assertTrue(state.value.museCalling)
         now += 1_000L

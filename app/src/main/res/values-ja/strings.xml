@@ -426,4 +426,5 @@
     <string name="ring_muse_connecting">接続しています</string>
     <string name="cd_ring_accept">応答</string>
     <string name="cd_ring_decline">拒否</string>
+    <string name="accessibility_service_desc">割り当てた物理ボタンをグローバルに監視します（短押しで通話、長押しで録音・離して送信）。</string>
 </resources>

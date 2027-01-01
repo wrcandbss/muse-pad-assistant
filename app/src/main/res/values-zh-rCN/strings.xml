@@ -426,4 +426,5 @@
     <string name="ring_muse_connecting">正在连接…</string>
     <string name="cd_ring_accept">接听</string>
     <string name="cd_ring_decline">拒绝</string>
+    <string name="accessibility_service_desc">全局监听已绑定的实体按键：短按开启通话浮窗，长按录音松手发送语音。</string>
 </resources>

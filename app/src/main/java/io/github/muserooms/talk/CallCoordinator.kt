@@ -5,7 +5,6 @@ import io.github.muserooms.command.OwnerAsk
 import io.github.muserooms.muse.protocol.CallSilenceTimer
 import io.github.muserooms.muse.protocol.VoiceCallEvent
 import io.github.muserooms.muse.rtc.VideoCallEvent
-import io.github.muserooms.phone.PhoneWords
 import io.github.muserooms.service.CallDiagnostics
 import io.github.muserooms.service.CallPhase
 import io.github.muserooms.service.MuseRoomsUiState
@@ -98,10 +97,7 @@ internal class CallCoordinator(
                 // call (one session); a no ends it, and words that say neither are asked for again. The words are the answer only: not a
                 // quick action, an end word ("大丈夫"), or an answer to a question on screen.
                 val museAnswer = cleaned.isNotBlank() && _state.value.museCalling
-                // "Hey Muse, next song": the device runs it and the call closes without the card.
-                // In a phone call, "電話切って" ends that call also later in the talk.
-                val phoneHeld = _state.value.phoneHeld
-                val early = !transcript.hasUserLine || phoneHeld && PhoneWords.endCall(cleaned, first = false)
+                val early = !transcript.hasUserLine
                 if (!museAnswer && early && cleaned.isNotBlank() && onQuickAction(cleaned)) {
                     CallDiagnostics.record("call", "quick_action")
                     return
@@ -120,7 +116,7 @@ internal class CallCoordinator(
                 if (cleaned.isNotBlank() && !museAnswer) OwnerAsk.answerByVoice(cleaned)
                 // "Hey Muse ... never mind": the first words being only an end word close
                 // the call before the conversation card opens for nothing.
-                val endWord = !museAnswer && EndWords.matches(cleaned, first = !transcript.hasUserLine, phoneHeld = phoneHeld)
+                val endWord = !museAnswer && EndWords.matches(cleaned, first = !transcript.hasUserLine)
                 if (endWord) {
                     CallDiagnostics.record("call", "end_word")
                     onEndWord()

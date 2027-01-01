@@ -127,21 +127,6 @@ class CallCoordinatorTest {
         Talk().run { says("次の曲"); assertEquals(listOf("quick"), did); assertEquals("${USER_LINE}次の曲", shown) }
     }
 
-    @Test fun inAPhoneCallTheDeviceDoesNotGuessWhatEnds() {
-        Talk().run {
-            state.update { it.copy(phoneHeld = true) }
-            says("終わり")
-            assertEquals(listOf("quick"), did)
-            assertEquals("Muse hears it and asks", "${USER_LINE}終わり", shown)
-            says("切って")
-            assertEquals(listOf("quick"), did)
-            says("通話を切って")
-            assertEquals(listOf("quick", "quick"), did)
-            says("バイバイ")
-            assertEquals(listOf("quick", "quick", "end"), did)
-        }
-    }
-
     @Test fun theAnswerToMusesCallIsNothingElse() {
         Talk(museCalling = true, takesQuick = true).run {
             says("大丈夫")

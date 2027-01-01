@@ -433,4 +433,5 @@
     <string name="ring_muse_connecting">Connecting…</string>
     <string name="cd_ring_accept">Answer</string>
     <string name="cd_ring_decline">Decline</string>
+    <string name="accessibility_service_desc">Listens globally for your bound hardware button (short press to call, hold to record &amp; release to send).</string>
 </resources>

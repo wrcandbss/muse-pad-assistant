@@ -7,18 +7,18 @@ import org.junit.Test
 
 class VoiceOutputTest {
     @Test
-    fun aPhoneUsesItsSpeakerNotItsEarpiece() {
-        assertEquals(AudioAttributes.USAGE_MEDIA,
-            VoiceOutput.usageFor(listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), phone = false))
-    }
-
-    @Test
-    fun aPhoneThatListsNoEarpieceUsesItsSpeakerToo() {
-        assertEquals(AudioAttributes.USAGE_MEDIA, VoiceOutput.usageFor(listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), phone = true))
-    }
-
-    @Test
-    fun anEchoShowKeepsMuseApartFromTheMusic() {
-        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, VoiceOutput.usageFor(listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), phone = false))
+    fun alwaysUsesMediaStreamSoDeviceVolumeKeysControlCalls() {
+        assertEquals(
+            AudioAttributes.USAGE_MEDIA,
+            VoiceOutput.usageFor(listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), phone = false),
+        )
+        assertEquals(
+            AudioAttributes.USAGE_MEDIA,
+            VoiceOutput.usageFor(listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), phone = true),
+        )
+        assertEquals(
+            AudioAttributes.USAGE_MEDIA,
+            VoiceOutput.usageFor(listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), phone = false),
+        )
     }
 }

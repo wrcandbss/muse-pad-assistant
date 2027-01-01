@@ -27,9 +27,6 @@ class MuseRingTest {
     /** On the test's own thread, so an answer is taken in whole before the ring looks again. */
     private lateinit var owner: CoroutineScope
     private val room = object : MuseRing.Room {
-        var onPhone = false
-        override fun ownerOnPhone() = onPhone
-        override fun phoneAway() = false
         override fun startTalk(greeting: Boolean, answering: Boolean): Boolean {
             starts += if (greeting) "greeting" else "answering"
             calls.begin("owner") { true }
@@ -75,11 +72,6 @@ class MuseRingTest {
         assertEquals(listOf("answering", "greeting"), starts)
         assertEquals(listOf("muse_call_answered"), hangUps)
         assertFalse(state.value.museConnecting)
-    }
-
-    @Test fun thePhoneRingingDuringTheMessageEndsIt() {
-        assertEquals("no_answer", ringAndAnswer { onlyIf -> assertTrue(onlyIf()); room.onPhone = true; assertFalse(onlyIf()) })
-        assertTrue(starts.isEmpty())
     }
 
     @Test fun hangingUpWhileItWaitsIsNoAnswer() = runBlocking {

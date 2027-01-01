@@ -55,6 +55,6 @@ internal class OwnerGate(
     fun trusted(): Boolean = ownerTrusted(unlocked, state()) { pin.isSet }
 }
 
-/** The settings are open, the device set for the phone switch is connected, or there is no PIN to ask for. */
+/** The settings are open, or there is no PIN to ask for. */
 internal fun ownerTrusted(unlocked: Boolean, st: MuseRoomsUiState, pinSet: () -> Boolean): Boolean =
-    unlocked || (st.phoneName.isNotEmpty() && st.phoneConnected) || !pinSet()
+    unlocked || !pinSet()

@@ -1,8 +1,8 @@
 package io.github.muserooms.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import io.github.muserooms.muse.protocol.AvatarAssets
-import io.github.muserooms.room.Pictures
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,13 +29,27 @@ internal class StillPicture(private val scope: CoroutineScope, private val onLoa
             return
         }
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) { Pictures.load(File(path)) }
-            // The call card shows it small.
+            val loaded = withContext(Dispatchers.IO) { decodeAvatar(File(path)) }
             loaded?.setHasMipMap(true)
             if (key != wanted) return@launch
             bitmap = loaded
             onLoaded()
         }
+    }
+
+    private fun decodeAvatar(file: File): Bitmap? = try {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0 || opts.outWidth.toLong() * opts.outHeight > 16_000_000L) null
+        else BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
+            var s = 1
+            while (opts.outWidth / s > 1024 || opts.outHeight / s > 1024) s *= 2
+            inSampleSize = s
+        })
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
     }
 
     private fun cacheKey(assets: AvatarAssets): String? {

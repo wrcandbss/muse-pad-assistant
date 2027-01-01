@@ -7,10 +7,6 @@ import android.provider.Settings
 import io.github.muserooms.BuildConfig
 import io.github.muserooms.muse.protocol.CommandFailure
 import io.github.muserooms.muse.protocol.GadgetStateStore
-import io.github.muserooms.music.BluetoothMusic
-import io.github.muserooms.music.CallVolume
-import io.github.muserooms.music.MediaControls
-import io.github.muserooms.music.QuickMusic
 import io.github.muserooms.service.MuseRoomsRuntime
 import io.github.muserooms.service.MuseRoomsUiState
 import io.github.muserooms.talk.sanitizeDisplayText
@@ -37,25 +33,6 @@ internal class DeviceCommandHandler(
         quick: Boolean = false,
     ): JSONObject {
         return when (name) {
-            in MediaControls.descriptions -> {
-                if (ownerKey == null || store()?.matchesPairing(ownerKey) != true) {
-                    throw CommandFailure("unpaired", "This Muse is not paired with the device")
-                }
-                // The device already ran this for the user's own words ("Hey Muse, next song").
-                if (!quick && !QuickMusic.museMayRun(name)) {
-                    return JSONObject().put("result", "already done on the device")
-                }
-                // The phone's music over Bluetooth first; it needs no notification access.
-                BluetoothMusic.execute(name, params)?.let { return it }
-                val ctx = appContext() ?: throw CommandFailure("unavailable", "The device is not ready yet. Try again shortly.")
-                if (!MediaControls.hasAccess(ctx)) {
-                    if (name in MediaControls.queueCommands || name == "media.show_queue") {
-                        throw CommandFailure("no_active_media_session", "No phone is connected over Bluetooth and no player is active")
-                    }
-                    throw CommandPermissions.missingAccess()
-                }
-                MediaControls.execute(ctx, name, params)
-            }
             "audio.set_volume", "display.set_brightness" -> {
                 val value = (params.opt("percent") as? Number)?.toDouble()
                 if (value == null || value !in 0.0..100.0 || value % 1.0 != 0.0) {
@@ -70,10 +47,10 @@ internal class DeviceCommandHandler(
                     val audio = ctx.getSystemService(AudioManager::class.java)
                         ?: throw CommandFailure("unavailable", "The device's audio service is not ready. Try again shortly.")
                     if (audio.isVolumeFixed) throw CommandFailure("unsupported", "volume is fixed")
-                    val max = CallVolume.top(audio)
-                    // During a call that has the music down, this is the level it comes back to.
-                    CallVolume.setMusicIndex(ctx, MuseRoomsRuntime.levelForPercent(value.toInt(), max))
-                    val actual = CallVolume.musicIndex(audio)
+                    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val target = MuseRoomsRuntime.levelForPercent(value.toInt(), max)
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    val actual = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
                     if (actual == 0) closeSoundPlayer()
                     payload.put("percent", (actual * 100.0 / max).roundToInt())
                         .put("level", actual).put("max_level", max)
@@ -97,8 +74,8 @@ internal class DeviceCommandHandler(
                     .put("sdk_version", BuildConfig.MUSE_GADGET_SDK_VERSION)
                     .put("uptime_seconds", SystemClock.elapsedRealtime() / 1000L)
                     .put("jvm_used_mb", (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024))
-                    .put("wake_listening_active", s.wakeListeningActive)
-                    .put("hardware_mic_muted", s.hardwareMicMuted)
+                    .put("wake_listening_active", false)
+                    .put("hardware_mic_muted", false)
             }
             "display.card" -> {
                 val st = store()

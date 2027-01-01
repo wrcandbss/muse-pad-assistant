@@ -16,9 +16,9 @@ class AnswerSoonTest {
 
     @Test fun `long work goes on after the answer`() = runBlocking {
         val work = CompletableDeferred<String>()
-        assertTrue(answerSoon(work, 20L).startsWith("still going on"))
+        assertEquals("timed out", answerSoon(work, 20L))
         assertFalse(work.isCancelled)
-        assertTrue(work.complete("installing"))
+        assertTrue(work.complete("done"))
     }
 
     @Test fun `work that fails says so`() {

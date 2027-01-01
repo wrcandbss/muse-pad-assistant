@@ -2,7 +2,6 @@ package io.github.muserooms.talk
 
 import android.util.Log
 import io.github.muserooms.muse.protocol.CommandFailure
-import io.github.muserooms.music.QuickMusic
 import io.github.muserooms.service.MuseRoomsUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +21,7 @@ internal object ChatWords {
 
     /** The chat [said] asks for, by its name here; null when it asks for none of [chats]. */
     fun chosen(said: String, chats: ChatTargets, mainNames: Set<String> = emptySet()): String? {
-        val t = QuickMusic.stripWake(EndWords.normalise(said))
+        val t = EndWords.normalise(EndWords.stripWake(said))
         chats.threads.keys.firstOrNull { name -> asks(t, listOf(name), chatWord = "") }?.let { return it }
         return ChatTargets.MAIN.takeIf { asks(t, MAIN + mainNames, chatWord = "?") }
     }

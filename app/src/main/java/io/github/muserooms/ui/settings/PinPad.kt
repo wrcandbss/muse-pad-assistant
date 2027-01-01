@@ -1,9 +1,10 @@
 package io.github.muserooms.ui.settings
 
 import android.app.Activity
-import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -14,30 +15,29 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.muserooms.R
-import io.github.muserooms.screen.ScreenGeometry
-import io.github.muserooms.ui.MUSE_BLUE
-import io.github.muserooms.ui.label
-import io.github.muserooms.ui.roundButton
+import io.github.muserooms.ui.overlay.WarmOverlayTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** The PIN pad over [root]. [mark] draws the Muse mark; [onClosed] runs shortly after the pad went, unless another came. */
+/**
+ * Full-screen warm-ivory PIN keypad overlay styled to match [SettingsScreen] and [CallOverlayWindow].
+ */
 internal class PinPad(
-    private val activity: Activity, private val root: FrameLayout, private val geo: ScreenGeometry, private val scope: CoroutineScope,
-    private val mark: () -> Bitmap, private val onTouch: () -> Unit, private val onClosed: () -> Unit,
+    private val activity: Activity,
+    private val root: FrameLayout,
+    private val scope: CoroutineScope,
+    private val onTouch: () -> Unit,
+    private val onClosed: () -> Unit,
 ) {
-    private val k = geo.scale
-    private fun s(v: Int) = (v * k).toInt()
+    private fun dp(v: Int): Int = WarmOverlayTheme.dp(activity, v)
+    private fun dpf(v: Float): Float = WarmOverlayTheme.dpf(activity, v)
 
     private var overlay: View? = null
     val isOpen get() = overlay != null
-    /** The pad that is open now, for [close]: by then another may be. */
     fun view(): View? = overlay
-    /** The question the pad's PIN answers, if it is for one. */
     var question: Any? = null
         private set
-    /** The pad goes without a PIN. */
     private var onCancelled: () -> Unit = {}
 
     fun close(view: View? = overlay, entered: Boolean = false) {
@@ -50,49 +50,48 @@ internal class PinPad(
             onCancelled = {}
             if (!entered) cancel()
         }
-        // A widget's hosts may still wait for an answer (the pad was cancelled): ask again shortly.
         scope.launch { delay(800); if (overlay == null) onClosed() }
     }
 
-    /** A question went, answered or not: a PIN for it would answer nothing. [now]: the one that shows, or null. */
     inline fun <reified T : Any> drop(now: T?) {
         if (question is T && question !== now) close()
     }
 
-    /**
-     * A full-screen PIN pad: the text on the left, large keys on the right. [onPin] gets each PIN
-     * entered and returns null to close the pad, or a message to show before the next try.
-     */
     fun show(title: String, lead: String, question: Any? = null, onCancel: () -> Unit = {}, onPin: (String) -> String?) {
         close()
         val pin = StringBuilder()
-        val overlay = FrameLayout(activity).apply {
-            // The same ground as the settings, so it reads as part of them.
-            setBackgroundColor(0xFF11172E.toInt())
-            isClickable = true   // nothing behind it takes a tap
+        val scrim = FrameLayout(activity).apply {
+            setBackgroundColor(0x882C2824.toInt())
+            isClickable = true
         }
-        val columns = LinearLayout(activity).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(s(72), s(24), s(104), s(24))
-        }
+
         val left = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        fun leftText(value: String, size: Int, color: Int, bold: Boolean = false, top: Int = 0) =
-            activity.label(value, s(size), bold).apply {
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        fun leftText(value: String, sp: Float, color: Int, medium: Boolean = false, topDp: Int = 0) =
+            TextView(activity).apply {
+                text = value
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
                 setTextColor(color)
-                setLineSpacing(0f, 1.25f)
-            }.also { left.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = s(top) }) }
-        leftText(title, 30, Color.WHITE, bold = true)
-        leftText(lead, 20, 0xD9FFFFFF.toInt(), top = 14)
-        val dots = leftText("", 26, Color.WHITE, bold = true, top = 30).apply { letterSpacing = 0.35f }
-        val message = leftText("", 19, 0xFFFFB4A8.toInt(), top = 12)
-        fun showDots() { dots.text = if (pin.isEmpty()) "–" else "●".repeat(pin.length) }
+                if (medium) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setLineSpacing(0f, 1.3f)
+            }.also { left.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(topDp) }) }
+
+        leftText(title, 22f, WarmOverlayTheme.TEXT_PRIMARY, medium = true)
+        leftText(lead, 14f, WarmOverlayTheme.TEXT_SECONDARY, topDp = 8)
+        val dots = leftText("", 22f, WarmOverlayTheme.TEXT_PRIMARY, medium = true, topDp = 24).apply { letterSpacing = 0.35f }
+        val message = leftText("", 13f, 0xFFC45249.toInt(), topDp = 10)
+        fun showDots() {
+            dots.text = if (pin.isEmpty()) "–" else "●".repeat(pin.length)
+        }
         showDots()
+
         val keys = GridLayout(activity).apply { columnCount = 3 }
+        val keySize = dp(62)
         fun addKey(text: String, filled: Boolean = false, onTap: () -> Unit) {
             keys.addView(key(text, filled, onTap), GridLayout.LayoutParams().apply {
-                width = s(84); height = s(84)
-                setMargins(s(14), s(8), s(14), s(8))
+                width = keySize
+                height = keySize
+                setMargins(dp(8), dp(6), dp(8), dp(6))
             })
         }
         fun digit(d: Char) {
@@ -101,46 +100,75 @@ internal class PinPad(
             showDots()
         }
         ('1'..'9').forEach { d -> addKey(d.toString()) { digit(d) } }
-        addKey("⌫") { if (pin.isNotEmpty()) pin.setLength(pin.length - 1); showDots() }
+        addKey("⌫") {
+            if (pin.isNotEmpty()) pin.setLength(pin.length - 1)
+            showDots()
+        }
         addKey("0") { digit('0') }
         addKey("OK", filled = true) {
             val entered = pin.toString()
             pin.setLength(0)
             showDots()
             val answer = onPin(entered)
-            if (answer == null) close(overlay, entered = true) else message.text = answer
+            if (answer == null) close(scrim, entered = true) else message.text = answer
         }
-        columns.addView(left, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = s(32) })
-        columns.addView(keys)
-        overlay.addView(columns, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        addCorners(overlay)
-        root.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        this.overlay = overlay
+
+        val columns = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(left, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(24) })
+            addView(keys, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
+
+        val closeBtn = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(WarmOverlayTheme.ICON_MUTED)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFFE6DFD2.toInt())
+            }
+            contentDescription = activity.getString(R.string.dialog_cancel)
+            setOnClickListener { close(scrim) }
+        }
+
+        val card = FrameLayout(activity).apply {
+            setPadding(dp(32), dp(28), dp(32), dp(28))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpf(28f)
+                setColor(0xFFF7F4EC.toInt())
+                setStroke(dp(1), Color.WHITE)
+            }
+            elevation = dpf(14f)
+            addView(columns, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(closeBtn, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP or Gravity.END))
+        }
+
+        val cardW = dp(680).coerceAtMost(activity.resources.displayMetrics.widthPixels - dp(40))
+        scrim.addView(card, FrameLayout.LayoutParams(cardW, WRAP_CONTENT, Gravity.CENTER))
+        root.addView(scrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        this.overlay = scrim
         this.question = question
         onCancelled = onCancel
     }
 
-    /** Round keys, like a phone's keypad, drawn like the settings' buttons; OK in Muse blue. */
-    private fun key(text: String, filled: Boolean, onTap: () -> Unit): TextView = activity.label(text, s(if (filled) 24 else 30), true).apply {
+    private fun key(text: String, filled: Boolean, onTap: () -> Unit): TextView = TextView(activity).apply {
+        this.text = text
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (filled) 17f else 21f)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        setTextColor(if (filled) Color.WHITE else WarmOverlayTheme.TEXT_PRIMARY)
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            if (filled) setColor(MUSE_BLUE) else {
-                setColor(0x12FFFFFF)
-                setStroke(maxOf(1, s(1)), 0x2BFFFFFF)
+            if (filled) {
+                setColor(WarmOverlayTheme.BTN_ANSWER_BG)
+            } else {
+                setColor(0xFFEFEAE0.toInt())
+                setStroke(dp(1), 0x1A2C2824)
             }
         }
         setOnClickListener { onTouch(); onTap() }
-    }
-
-    private fun addCorners(overlay: FrameLayout) {
-        // The Muse mark where it sits on every screen.
-        overlay.addView(ImageView(activity).apply {
-            setImageBitmap(mark())
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }, FrameLayout.LayoutParams(s(geo.mark.w), s(geo.mark.h)).apply { setMargins(s(geo.mark.x), s(geo.mark.y), 0, 0) })
-        overlay.addView(
-            activity.roundButton(R.drawable.ic_close, activity.getString(R.string.dialog_cancel)) { close(overlay) },
-            FrameLayout.LayoutParams(s(54), s(54), Gravity.TOP or Gravity.END).apply { setMargins(0, s(20), s(20), 0) },
-        )
     }
 }

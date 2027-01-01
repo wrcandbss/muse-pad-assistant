@@ -1,7 +1,7 @@
 package io.github.muserooms.talk
 
 import android.content.Intent
-import io.github.muserooms.muse.wakeword.PreRollFrameBuffer
+import io.github.muserooms.muse.protocol.VoicePcmSource
 import io.github.muserooms.service.AdminCommandReceiver
 import io.github.muserooms.service.CallDiagnostics
 import io.github.muserooms.service.MuseRoomsRuntime
@@ -27,20 +27,33 @@ class CallRoutingTest {
         assertEquals(listOf("side-A", null, "side-B"), starts)
     }
 
-    @Test fun callsUseOnlyTheSharedSilenceTimerAndKeepTheCaptureBacklog() = runBlocking {
-        val buffer = PreRollFrameBuffer()
-        buffer.pushFrame(byteArrayOf(4, 5), 0)
-        buffer.startCapture(includePreRoll = false)
-        val wake = CallInput(buffer, kotlinx.coroutines.channels.Channel()) { true }
-        assertTrue(wake.realtime)
-        assertNull(wake.wakePreRollBytes)
-        assertEquals(0, wake.backlogBytes())
-        val pcm = byteArrayOf(1, 2)
-        buffer.pushFrame(pcm, 1)
-        assertEquals(pcm.size, wake.backlogBytes())
-        assertArrayEquals(pcm, wake.nextFrame())
-        assertEquals(0, wake.backlogBytes())
-        assertNull(CallInput(buffer, kotlinx.coroutines.channels.Channel()) { false }.nextFrame())
+    @Test fun callInputMutesInitialWindowAndStopsCleanlyWhenInactive() = runBlocking {
+        var now = 1_000L
+        var active = true
+        val pcm = byteArrayOf(10, 20, 30, 40)
+        val source = object : VoicePcmSource {
+            override val realtime = true
+            override val inputLatencyMs = 42L
+            override suspend fun nextFrame(): ByteArray = pcm
+        }
+        val input = CallInput(source, { active }, initialMuteUntilElapsedMs = 1_300L) { now }
+        assertTrue(input.realtime)
+        assertEquals(42L, input.inputLatencyMs)
+        assertNull(input.wakePreRollBytes)
+        assertNull(input.backlogBytes())
+
+        // During the chime mute window, frames are read and zeroed out.
+        assertArrayEquals(ByteArray(pcm.size), input.nextFrame())
+        now = 1_300L
+        assertArrayEquals(pcm, input.nextFrame())
+
+        input.muteUntil(1_500L)
+        assertArrayEquals(ByteArray(pcm.size), input.nextFrame())
+        now = 1_500L
+        assertArrayEquals(pcm, input.nextFrame())
+
+        active = false
+        assertNull(input.nextFrame())
     }
 
     @Test fun commandDiagnosticsExcludeArbitraryNamesAndValues() {
@@ -59,7 +72,6 @@ class CallRoutingTest {
             assertTrue(runtime.pendingEndCallsFor("owner", "two").isEmpty())
             assertTrue(runtime.pendingEndCallsFor("other", "one").isEmpty())
             assertArrayEquals(body, runtime.pendingEndCallsFor("owner", "one").single().bodyBytes)
-            assertFalse(runtime.state.value.wakeListeningActive)
             assertTrue(runtime.state.value.errorMessage.isNotBlank())
             runtime.enqueuePendingEndCall("new-owner", "one", "new", byteArrayOf(), autoFlush = false)
             assertTrue(runtime.pendingEndCallsFor("owner", "one").isEmpty())

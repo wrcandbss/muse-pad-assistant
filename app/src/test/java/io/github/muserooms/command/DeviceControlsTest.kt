@@ -71,47 +71,9 @@ class DeviceControlsTest {
                 "muserooms.guide",
                 "muserooms.health",
                 "muserooms.call",
-                "muserooms.update", "muserooms.history",
                 "display.card",
                 "audio.set_volume",
                 "display.set_brightness",
-                "phone.notifications",
-                "phone.contacts", "phone.nearby", "phone.call", "phone.hang_up", "phone.recording", "phone.delete_recording", "phone.auto_record",
-                "light.now", "light.log", "phone.nearby_log",
-                "wakeword.status", "wakeword.record", "wakeword.send", "wakeword.add", "wakeword.delete_recordings",
-                "phone.calls",
-                "media.play",
-                "media.pause",
-                "media.next",
-                "media.previous",
-                "media.restart",
-                "media.now_playing",
-                "media.queue",
-                "media.show_queue",
-                "media.play_item",
-                "display.set_scene",
-                "display.clear_scene",
-                "scene.add_action",
-                "scene.action",
-                "scene.list",
-                "scene.brief",
-                "scene.remove_action",
-                "widget.save",
-                "widget.save_data",
-                "widget.show",
-                "widget.hide",
-                "widget.list",
-                "widget.words",
-                "widget.remove",
-                "notice.schedule",
-                "notice.list",
-                "notice.remove",
-                "display.open_browser",
-                "display.close_browser",
-                "browser.read", "browser.click", "browser.type", "browser.scroll", "browser.back",
-                "quick.add",
-                "quick.list",
-                "quick.remove",
             ),
             names,
         )
@@ -128,13 +90,6 @@ class DeviceControlsTest {
         assertTrue(guide.contains("confirmed=true"))
         assertTrue(guide.contains("select=false"))
         assertTrue(guide.contains("reopens=true"))
-    }
-
-    @Test fun rejectsUnpairedMediaAccess() {
-        for (name in listOf("media.play", "media.pause", "media.next", "media.previous", "media.restart", "media.now_playing", "media.queue", "media.show_queue", "media.play_item")) {
-            val failure = expectFailure { MuseRoomsRuntime.executeDeviceCommand(name, JSONObject()) }
-            assertEquals("unpaired", failure.code)
-        }
     }
 
     @Test fun rejectsInvalidInputsAndUnpairedChanges() {

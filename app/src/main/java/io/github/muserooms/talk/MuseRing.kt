@@ -5,7 +5,6 @@ import android.util.Log
 import io.github.muserooms.muse.protocol.CommandFailure
 import io.github.muserooms.service.CallPhase
 import io.github.muserooms.service.MuseRoomsUiState
-import io.github.muserooms.wake.VoiceRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,10 +22,6 @@ internal class MuseRing(
 ) {
     /** What the ring needs of the app. */
     interface Room {
-        /** The owner's phone rings or is in a call. */
-        fun ownerOnPhone(): Boolean
-        /** The phone the owner set for talk is not connected. */
-        fun phoneAway(): Boolean
         /** Opens a conversation: Muse speaks first ([greeting]), or it hears the answer to the ring ([answering]). */
         fun startTalk(greeting: Boolean = false, answering: Boolean = false): Boolean
         fun hangUp(reason: String, expectedCall: Long? = null, chime: Boolean = true)
@@ -62,10 +57,9 @@ internal class MuseRing(
         /** Until when the microphone may still open again after an unclear answer; 0 for the first time. */
         var reopenUntil = 0L
         try {
-            speak { _state.value.museCalling && museAnswer.get() == null && !room.ownerOnPhone() }
+            speak { _state.value.museCalling && museAnswer.get() == null }
             var wait = AnswerWait(MUSE_ANSWER_WAIT_MS)
             while (museAnswer.get() == null && _state.value.museCalling) {
-                if (room.ownerOnPhone()) { settle("phone"); break }
                 if (MuseVoice.playing || _state.value.museSpeaking) { delay(150L); continue }
                 if (answeringGen == 0L) {
                     // The message is over: the microphone opens for the answer, the ring card still up.
@@ -110,16 +104,11 @@ internal class MuseRing(
     }
 
     private fun refuseWhenBusy() {
-        fun busy(why: String): Nothing = throw CommandFailure("busy", "The Echo Show cannot call now: $why. Try later, or pin a note with display.card.")
+        fun busy(why: String): Nothing = throw CommandFailure("busy", "The device cannot call now: $why. Try later, or pin a note with display.card.")
         val st = _state.value
         if (calls.active) busy("a conversation is on")
-        if (VoiceRecorder.enrollment.active) busy("the owner is recording their wake word, which takes about 3 minutes")
-        if (st.phoneCalls.ringing != null) busy("the owner's phone is ringing")
-        if (st.phoneCalls.talking) busy("the owner is on the phone")
-        if (room.phoneAway()) busy("the owner's phone is away")
         if (st.museCalling) busy("it is already calling")
-        // The owner chose not to be heard: no ring that opens the microphone.
-        if (st.resting && !st.restListens) busy("the owner has set the Echo Show to rest")
+        if (st.resting && !st.restListens) busy("the owner has set the device to rest")
     }
 
     private fun result(): JSONObject {

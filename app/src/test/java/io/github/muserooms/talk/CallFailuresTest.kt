@@ -5,7 +5,6 @@ import io.github.muserooms.muse.protocol.SavedPairing
 import io.github.muserooms.service.AppTexts
 import io.github.muserooms.service.ErrorSeverity
 import io.github.muserooms.service.MuseRoomsUiState
-import io.github.muserooms.wake.WakeCallGuard
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -28,14 +27,14 @@ class CallFailuresTest {
     private var looks = 0
     private var look: suspend () -> Unit = {}
     private val failures = CallFailures(scope, state, { inCall },
-        EndCallSender(scope, state, { null }, { null }, WakeCallGuard(), AppTexts { null }, {})) { looks++; look() }
+        EndCallSender(scope, state, { null }, { null }, AppTexts { null }, {})) { looks++; look() }
     private val server = CallFailure(CallFailure.Why.SERVER, status = 500)
     private val listed = ChatTargets("Cooking", mapOf("Cooking" to "id", "Garden" to "id2"), "vm")
 
     private fun drop(name: String) { state.value = state.value.copy(chats = listed.without(setOf(name))) }
 
     private fun request(chats: ChatTargets = ChatTargets(), threadId: String? = null, answering: Boolean = false) =
-        CallRequest(1L, pairing, GadgetStateStore(dir), threadId, chats, byWake = true, greeting = false, answering = answering, startedAt = 0L)
+        CallRequest(1L, pairing, GadgetStateStore(dir), threadId, chats, greeting = false, answering = answering, startedAt = 0L)
 
     @After fun clean() {
         scope.cancel()
@@ -81,10 +80,8 @@ class CallFailuresTest {
         assertNull(state.value.callFailure)
     }
 
-    @Test fun musesOwnCallAndAHeldPhoneCallHaveTheirOwnCards() {
+    @Test fun musesOwnCallHasItsOwnCard() {
         failures.failed(request(answering = true), server)
-        state.value = state.value.copy(phoneHeld = true)
-        failures.failed(request(), server)
         assertNull(state.value.callFailure)
     }
 

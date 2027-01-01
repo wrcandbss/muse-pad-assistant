@@ -17,10 +17,6 @@ import io.github.muserooms.ui.MUSE_BLUE
 internal const val MARK_GLOW = 0xFF9BE3FF.toInt()
 internal const val MARK_GREY = 0xFF8E949C.toInt()
 internal const val MARK_GREY_GLOW = 0xFFF2F4F7.toInt()
-/** The mark while the mic is off, the same warm red as the device's light. */
-internal const val MARK_MUTED = 0xFFFF5A5F.toInt()
-/** The mark while muted with the device's light turned off: grey, like the offline mark. */
-internal const val MARK_QUIET = 0xFF8E949C.toInt()
 
 /** Band centre (x, in the 44 px box) where it has not yet touched the mark and where it has left it. */
 private const val SWEEP_FROM = -60f

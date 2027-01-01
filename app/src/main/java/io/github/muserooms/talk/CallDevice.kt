@@ -1,18 +1,21 @@
 package io.github.muserooms.talk
 
 import android.content.Context
-import android.content.Intent
 import android.os.PowerManager
+import android.util.Log
 import io.github.muserooms.audio.EarconPlayer
+import io.github.muserooms.muse.audio.AndroidMic24kCapture
 import io.github.muserooms.muse.audio.AndroidPcm24kTrack
 import io.github.muserooms.muse.protocol.VoicePcmSink
-import io.github.muserooms.ui.MainActivity
+import io.github.muserooms.muse.protocol.VoicePcmSource
 import java.io.Closeable
 
-/** What a conversation uses of the device: its sounds, its speaker, and the screen and CPU kept awake. */
+/** What a conversation uses of the device: its sounds, its speaker, its mic, and the screen and CPU kept awake. */
 internal interface CallDevice {
     /** Where Muse's voice goes, and what closes it. */
     class Speaker(val sink: VoicePcmSink, val closer: Closeable)
+    /** Where the user's voice comes from, and what closes it. */
+    class Mic(val source: VoicePcmSource, val closer: Closeable)
 
     /** How long the microphone waits out the start sound. */
     fun startSoundMs(): Long
@@ -23,9 +26,22 @@ internal interface CallDevice {
     /** Keeps the CPU and the screen on until the returned function runs. */
     fun keepAwake(): () -> Unit
     fun openSpeaker(): Speaker
+    fun openMic(): Mic
+    fun inputRate(): Int = AndroidMic24kCapture.captureRateFor(AndroidMic24kCapture.nativeInputRate())
 }
 
-internal class AndroidCallDevice(private val context: () -> Context?) : CallDevice {
+internal class AndroidCallDevice(
+    private val context: () -> Context?,
+) : CallDevice {
+    @Volatile private var captureRate: Int? = null
+
+    private fun deviceRate(): Int = captureRate ?: AndroidMic24kCapture.captureRateFor(AndroidMic24kCapture.nativeInputRate()).also {
+        captureRate = it
+        Log.i("MuseRooms", "Microphone opened at $it Hz")
+    }
+
+    override fun inputRate(): Int = deviceRate()
+
     override fun startSoundMs() = maxOf(WAKE_CHIME_MUTE_MS, EarconPlayer.wakeChimeDurationMs() + 70L)
     override fun playStart() = EarconPlayer.playWakeChime()
     override fun playReady() = EarconPlayer.playReadyChime()
@@ -43,17 +59,6 @@ internal class AndroidCallDevice(private val context: () -> Context?) : CallDevi
                 "muserooms:wakeword_wakeup",
             )
             pulse?.acquire(10_000L)
-        } catch (_: Exception) {
-        }
-        try {
-            val launch = Intent(ctx, MainActivity::class.java).apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                )
-            }
-            ctx.startActivity(launch)
         } catch (_: Exception) {
         }
     }
@@ -86,6 +91,11 @@ internal class AndroidCallDevice(private val context: () -> Context?) : CallDevi
 
     // Muse's voice on its own stream, so the music can go down while it talks.
     override fun openSpeaker() = AndroidPcm24kTrack(usage = VoiceOutput.usage).let { CallDevice.Speaker(it, it) }
+
+    override fun openMic(): CallDevice.Mic {
+        val capture = AndroidMic24kCapture(deviceRate = deviceRate())
+        return CallDevice.Mic(capture) { capture.close() }
+    }
 
     private companion object {
         const val WAKE_CHIME_MUTE_MS = 340L

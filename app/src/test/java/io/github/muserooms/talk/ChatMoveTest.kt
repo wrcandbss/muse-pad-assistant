@@ -85,8 +85,6 @@ class ChatMoveTest {
         val talk = state.value
         assertTrue(move.moves("Cooking"))
         assertFalse(move.moves("Main"))
-        state.value = talk.copy(phoneHeld = true)
-        assertFalse(move.moves("Cooking"))
         state.value = talk.copy(museCalling = true)
         assertFalse(move.moves("Cooking"))
         state.value = MuseRoomsUiState()

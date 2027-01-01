@@ -36,7 +36,7 @@ internal class ChatMove(
 
     /** Whether choosing [chat] now moves the conversation there. A talk in a held phone call and Muse's own call stay. */
     fun moves(chat: String): Boolean = state.value.let {
-        room.current != 0L && it.callPhase != CallPhase.IDLE && !it.museCalling && !it.phoneHeld && it.activeChatName != chat
+        room.current != 0L && it.callPhase != CallPhase.IDLE && !it.museCalling && it.activeChatName != chat
     }
 
     /** Moves the conversation that is on to [chat], which is chosen already. At once, also when Muse is speaking: the screen shows the move. */

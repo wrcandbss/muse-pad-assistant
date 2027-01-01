@@ -11,12 +11,9 @@ import io.github.muserooms.muse.protocol.GadgetStateStore
 import io.github.muserooms.muse.protocol.JsonType
 import io.github.muserooms.muse.protocol.LinkSession
 import io.github.muserooms.muse.protocol.Parameter
-import io.github.muserooms.music.MediaControls
 import io.github.muserooms.service.MuseBusy
 import io.github.muserooms.talk.ChatCommands
 import io.github.muserooms.talk.sanitizeDisplayText
-import io.github.muserooms.update.AppUpdater
-import io.github.muserooms.update.WhatsNew
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,14 +36,10 @@ internal class MuseCommands(
 ) {
     /** What the commands need of the app. */
     interface Room {
-        /** Phone calls can be taken here. */
-        val takesCalls: Boolean
         /** Plays Muse's recorded voice; with [onlyIf], unless that is not so any more when it is there. */
         suspend fun speak(session: LinkSession, path: String, onlyIf: (() -> Boolean)? = null): JSONObject
         /** Muse calls the owner about [topic]. */
         suspend fun ring(topic: String, speak: suspend (onlyIf: () -> Boolean) -> Unit): JSONObject
-        /** Updates the app when nothing is in the way. */
-        fun updateApp()
         /** Muse ran the command [name]. */
         fun ran(name: String)
     }
@@ -71,7 +64,7 @@ internal class MuseCommands(
             session.soundPlayCommand(player),
             Command(
                 name = "sound.speak",
-                description = "Tell the owner something in the room, with no conversation after: play an MP3 of your voice made with your TTS, up to 512 KiB and 30 seconds. You are shown talking while it plays. To talk with them, use muserooms.call; for music and other sounds, sound.play. Before you speak up on your own you can check phone.nearby; whether to speak only when the owner is near is up to the two of you (muserooms.guide phone).",
+                description = "Tell the owner something in the room, with no conversation after: play an MP3 of your voice made with your TTS, up to 512 KiB and 30 seconds. You are shown talking while it plays. To talk with them, use muserooms.call; for music and other sounds, sound.play.",
                 required = mapOf("path" to Parameter(JsonType.STRING, "MP3 path on the VM, e.g. workspace/chime.mp3")),
                 timeoutMs = 55_000L,
             ) { params ->
@@ -80,8 +73,8 @@ internal class MuseCommands(
             },
             Command(
                 name = "muserooms.guide",
-                description = "Read the detailed guide for one Echo Show feature: scene, widgets, notices, browser, phone or wakeword.",
-                required = mapOf("topic" to Parameter(JsonType.STRING, "scene, widgets, notices, browser, phone or wakeword.")),
+                description = "Read the detailed guide for one device feature: scene, widgets or notices.",
+                required = mapOf("topic" to Parameter(JsonType.STRING, "scene, widgets or notices.")),
             ) { params ->
                 stillPaired()
                 val topic = params.optString("topic", "").trim().lowercase()
@@ -90,40 +83,8 @@ internal class MuseCommands(
             },
             Command(
                 name = "muserooms.health",
-                description = "Report muse-gadget-android sdk_version, uptime, JVM memory usage, and Hey Muse wake-word status on Echo Show 5.",
+                description = "Report muse-gadget-android sdk_version, uptime, and JVM memory usage.",
             ) { params -> invokeGuarded("muserooms.health", params) },
-            Command(
-                name = "muserooms.update",
-                description = "The MuseRooms app version, whether a newer one is out on GitHub, and the automatic update time. With install=true, updates now: it installs after this call ends, then the app restarts. Install only when the owner asks. What each version changed is in muserooms.history. GitHub is asked at most once a minute; asked again sooner, this gives the last answer.",
-                optional = mapOf("install" to Parameter(JsonType.BOOLEAN, "true to update now (the owner asked).")),
-                timeoutMs = 60_000L,
-            ) { params ->
-                stillPaired()
-                val found = AppUpdater.check()
-                val result = JSONObject()
-                    .put("current", BuildConfig.VERSION_NAME).put("current_date", BuildConfig.BUILD_DATE)
-                    .put("available", found?.version ?: JSONObject.NULL).put("available_date", found?.date ?: JSONObject.NULL)
-                    .put("automatic", if (AppUpdater.autoOn.value) "daily at %d:00".format(AppUpdater.autoHour.value) else "off")
-                if (params.optBoolean("install", false)) {
-                    if (found == null) return@Command result.put("installing", false).put("note", "already the latest version")
-                    if (!AppUpdater.canUpdate()) throw CommandFailure("unavailable", "This build cannot update itself (only the release APK installed as the device owner can)")
-                    room.updateApp()
-                    result.put("installing", true).put("note", "installs when this call ends; the app then restarts")
-                }
-                result
-            },
-            Command(
-                name = "muserooms.history",
-                description = "What each version of MuseRooms changed, newest first: version, date and changes, each with what it is for the owner and the commands you do it with. current is the version on this Echo Show. next_version (次のバージョン) is what this Echo Show has beyond current, not released yet; its in_development works here too, but is still being made and tested. Include both when the owner asks what is new or what is being made. Use it for 何が新しくなった？, 開発中の機能は？, いつからできるの？ or 前のバージョンと何が違う？, and to know which features are there. Tell the owner only the few that matter, in your own words, without command names.",
-                optional = mapOf(
-                    "version" to Parameter(JsonType.STRING, "Only this version, e.g. 0.3.0, or next for next_version."),
-                    "since" to Parameter(JsonType.STRING, "Only the versions after this one, e.g. the one you knew before."),
-                ),
-            ) { params ->
-                stillPaired()
-                val ctx = context() ?: throw CommandFailure("unavailable", "The device is not ready yet. Try again shortly.")
-                WhatsNew.json(WhatsNew.read(ctx), BuildConfig.VERSION_NAME, params.optString("version").trim(), params.optString("since").trim(), takesCalls = room.takesCalls)
-            },
             Command(
                 name = "display.card",
                 description = "Pin or clear a short text note on the Echo Show 5 home screen. It shows as a memo card at the front of the left widget stack until cleared. For richer or daily content (news, weather), make a widget and a notice instead (muserooms.guide topics widgets, notices).",
@@ -133,16 +94,15 @@ internal class MuseCommands(
             ) { params -> invokeGuarded("display.card", params) },
             Command(
                 name = "muserooms.call",
-                description = "Call the owner on the Echo Show when you want to talk with them now, in a conversation (e.g. to go over what you made). To only tell them something, use sound.speak. " +
-                    "Before you speak up on your own you can check phone.nearby; whether to speak only when the owner is near is up to the two of you (muserooms.guide phone). " +
+                description = "Call the owner on the device when you want to talk with them now, in a conversation (e.g. to go over what you made). To only tell them something, use sound.speak. " +
                     "When you call, call out to them with what it is about, concisely, as a question they answer with yes or no: " +
                     "first make an MP3 with your TTS of that (動画できたよ。一緒に見る？). " +
-                    "The conversation opens in the Echo Show's current chat (chat.current names it): write the same words there before calling, " +
-                    "so its log starts from your call. Pass the MP3's path and the topic. The Echo Show rings and plays it, then listens about 15 seconds for the answer. " +
-                    "Only a clear yes (いいよ, うん, はい, どうぞ) or the answer button starts the conversation; a no or silence ends the call. When the words say neither, the Echo Show asks for a yes or a no itself. " +
+                    "The conversation opens in the device's current chat (chat.current names it): write the same words there before calling, " +
+                    "so its log starts from your call. Pass the MP3's path and the topic. The device rings and plays it, then listens about 15 seconds for the answer. " +
+                    "Only a clear yes (いいよ, うん, はい, どうぞ) or the answer button starts the conversation; a no or silence ends the call. When the words say neither, the device asks for a yes or a no itself. " +
                     "This returns when they answer: accepted, declined, no_answer or unclear (neither a yes nor a no: do not take it as one). " +
                     "When accepted, the conversation is on (if they answered by voice, their yes is its first words): go on to your point, without asking again. " +
-                    "Fails with busy during a conversation, a ringing phone, while the owner's phone is away, or when the owner has set the Echo Show to rest.",
+                    "Fails with busy during a conversation, or when the owner has set the device to rest.",
                 required = mapOf(
                     "path" to Parameter(JsonType.STRING, "MP3 path on the VM: your call to them, with what it is about, concisely, as a yes-or-no question."),
                     "topic" to Parameter(JsonType.STRING, "What it is about, a few words for the ring card (動画できた)."),
@@ -162,12 +122,7 @@ internal class MuseCommands(
                 description = "Set manual system brightness. Zero means minimum, not screen off. While the screen rests (auto dim) it stays dim until someone is back.",
                 required = percentParam,
             ) { params -> invokeGuarded("display.set_brightness", params) },
-        ) + chats.commands(session, ownerKey) + FeatureScope(session, stillPaired, context).let { scope -> Features.all.flatMap { it.commands(scope) } } +
-            MediaControls.descriptions.map { (name, description) ->
-            Command(name = name, description = description, required = MediaControls.required[name].orEmpty()) { params ->
-                invokeGuarded(name, params)
-            }
-        }
+        ) + chats.commands(session, ownerKey) + FeatureScope(session, stillPaired, context).let { scope -> Features.all.flatMap { it.commands(scope) } }
     }
 
     suspend fun dispatch(name: String, params: JSONObject, ownerKey: String): JSONObject {

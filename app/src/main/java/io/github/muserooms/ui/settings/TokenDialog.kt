@@ -39,7 +39,7 @@ internal class TokenDialog(private val activity: Activity, private val pairing: 
         container.addView(counterText)
         container.addView(input)
 
-        open = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        open = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
             .setTitle(activity.getString(R.string.dialog_token_title))
             .setView(container)
             .setPositiveButton(activity.getString(R.string.dialog_save)) { _, _ ->
@@ -80,7 +80,7 @@ internal class TokenDialog(private val activity: Activity, private val pairing: 
             is IllegalArgumentException, null -> activity.getString(R.string.dialog_token_error_fallback)
             else -> ex.message ?: activity.getString(R.string.dialog_token_error_fallback)
         }
-        open = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        open = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
             .setTitle(activity.getString(R.string.dialog_token_error_title))
             .setMessage(errMsg)
             .setPositiveButton(activity.getString(R.string.dialog_retry_input)) { _, _ -> show() }

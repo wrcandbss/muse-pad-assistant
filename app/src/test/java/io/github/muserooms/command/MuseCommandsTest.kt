@@ -47,14 +47,12 @@ class MuseCommandsTest {
     private var beforeMain = {}
 
     private val room = object : MuseCommands.Room {
-        override val takesCalls = false
         override suspend fun speak(session: LinkSession, path: String, onlyIf: (() -> Boolean)?): JSONObject { steps += "speak $path"; return JSONObject() }
         override suspend fun ring(topic: String, speak: suspend (onlyIf: () -> Boolean) -> Unit): JSONObject {
             steps += "ring: $topic"
             speak { true }
             return JSONObject().put("answer", "accepted")
         }
-        override fun updateApp() { steps += "update" }
         override fun ran(name: String) { steps += "ran $name" }
     }
     private val chat = ChatController(state, { store.matchesPairing(it) }, { null }, { temp.root }, { emptySet() }, texts::get)
@@ -78,11 +76,8 @@ class MuseCommandsTest {
             "sound.speak" to mapOf("path" to "a.mp3"), "muserooms.call" to mapOf("path" to "a.mp3", "topic" to "Dinner"),
             "display.card" to mapOf("text" to "Hello"), "muserooms.health" to emptyMap(),
             "audio.set_volume" to mapOf("percent" to 50), "display.set_brightness" to mapOf("percent" to 50),
-            "media.play" to emptyMap(), "chat.current" to emptyMap(), "chat.list" to emptyMap(), "chat.switch" to mapOf("name" to "Main"),
-            "scene.list" to emptyMap(), "widget.list" to emptyMap(), "notice.list" to emptyMap(), "quick.list" to emptyMap(),
-            "phone.notifications" to emptyMap(), "phone.calls" to emptyMap(), "phone.recording" to emptyMap(), "light.now" to emptyMap(),
-            "phone.call" to mapOf("to" to "Hanako"), "wakeword.status" to emptyMap(), "browser.read" to emptyMap(),
-            "muserooms.guide" to mapOf("topic" to "scene"), "muserooms.update" to mapOf("install" to true), "muserooms.history" to emptyMap(),
+            "chat.current" to emptyMap(), "chat.list" to emptyMap(), "chat.switch" to mapOf("name" to "Main"),
+            "muserooms.guide" to mapOf("topic" to "scene"),
         )
         for ((name, params) in calls) assertRefused("unpaired") { hanakos.run(name, *params.toList().toTypedArray()) }
         assertEquals(emptyList<String>(), steps)

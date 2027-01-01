@@ -4,7 +4,6 @@ import android.util.Log
 import io.github.muserooms.audio.VoiceCheck
 import io.github.muserooms.audio.VoiceLift
 import io.github.muserooms.muse.protocol.VoicePcmSink
-import io.github.muserooms.music.CallVolume
 import io.github.muserooms.service.CallDiagnostics
 import java.util.Locale
 import kotlin.math.pow
@@ -17,7 +16,7 @@ internal class LoudVoice(private val out: VoicePcmSink) : VoicePcmSink by out {
 
     override fun write(pcm: ByteArray): Int {
         check.feed(pcm, out.queuedBytes)
-        return out.write(lift.feed(pcm, CallVolume.voiceTrimDb))
+        return out.write(lift.feed(pcm, 0f))
     }
 
     /** The conversation is over. */
@@ -27,8 +26,8 @@ internal class LoudVoice(private val out: VoicePcmSink) : VoicePcmSink by out {
         val speech = lift.speechDb ?: return
         learned = lift.liftDb
         // Loudness only, never a word: to tell whether the voice is as loud as it should be.
-        Log.i(TAG, String.format(Locale.ROOT, "Muse's voice: %.1f dB, up by %.1f dB, trim %.1f dB, peaks held %.0f%%",
-            speech, lift.liftDb, CallVolume.voiceTrimDb, lift.heldShare * 100))
+        Log.i(TAG, String.format(Locale.ROOT, "Muse's voice: %.1f dB, up by %.1f dB, peaks held %.0f%%",
+            speech, lift.liftDb, lift.heldShare * 100))
     }
 
     companion object {
@@ -37,7 +36,7 @@ internal class LoudVoice(private val out: VoicePcmSink) : VoicePcmSink by out {
         @Volatile private var learned = VoiceLift.START_DB
 
         /** The volume of a player on the voice stream for Muse's recorded voice; it cannot go over 1. */
-        fun clipVolume(): Float = if (VoiceOutput.apart) share(learned + CallVolume.voiceTrimDb) else 1f
+        fun clipVolume(): Float = if (VoiceOutput.apart) share(learned) else 1f
 
         /** [db] as a player's volume. */
         fun share(db: Float): Float = 10f.pow(db / 20f).coerceIn(0f, 1f)

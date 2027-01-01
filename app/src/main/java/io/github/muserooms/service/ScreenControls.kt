@@ -2,12 +2,8 @@ package io.github.muserooms.service
 
 import android.view.Surface
 import io.github.muserooms.link.PairingControls
-import io.github.muserooms.muse.wakeword.WakeSensitivity
-import io.github.muserooms.phone.BondedPhone
-import io.github.muserooms.phone.PhoneControls
 import io.github.muserooms.talk.ChatAction
 import io.github.muserooms.talk.TalkControls
-import io.github.muserooms.wake.WakeControls
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -17,16 +13,12 @@ import kotlinx.coroutines.flow.StateFlow
 internal class ScreenControls(
     val state: StateFlow<MuseRoomsUiState>,
     val talk: TalkControls,
-    val phone: PhoneControls,
     val pairing: PairingControls,
-    val wake: WakeControls,
-    /** Installs a newer version of the app. */
-    val updateApp: () -> Unit,
 )
 
 /** The controls of the running app. */
 internal fun runtimeControls() =
-    ScreenControls(MuseRoomsRuntime.state, RuntimeTalk, RuntimePhone, RuntimePairing, RuntimeWake, MuseRoomsRuntime::updateAppAsync)
+    ScreenControls(MuseRoomsRuntime.state, RuntimeTalk, RuntimePairing)
 
 private object RuntimeTalk : TalkControls {
     override fun start() = MuseRoomsRuntime.startVoiceCall()
@@ -43,26 +35,9 @@ private object RuntimeTalk : TalkControls {
     override suspend fun dropGoneChats() { MuseRoomsRuntime.dropGoneChats() }
 }
 
-private object RuntimePhone : PhoneControls {
-    override val echo get() = MuseRoomsRuntime.echoPhone
-    override val address get() = MuseRoomsRuntime.phoneAddress()
-    override fun bonded() = MuseRoomsRuntime.bondedPhones()
-    override fun choose(phone: BondedPhone) { MuseRoomsRuntime.setPhone(phone) }
-    override fun setRequired(on: Boolean) { MuseRoomsRuntime.setPhoneRequired(on) }
-    override fun setAutoConnect(on: Boolean) { MuseRoomsRuntime.setPhoneAutoConnect(on) }
-    override fun canReach() = MuseRoomsRuntime.canReachPhone()
-    override fun setRecordCalls(on: Boolean) { MuseRoomsRuntime.setRecordCalls(on) }
-    override fun talkToMuse() { MuseRoomsRuntime.talkInPhoneCall() }
-}
-
 private object RuntimePairing : PairingControls {
     override fun setToken(raw: String) = MuseRoomsRuntime.setSdkToken(raw)
     override fun openSetupStep(step: Int?) { MuseRoomsRuntime.openSetupStep(step) }
     override fun start(force: Boolean) { MuseRoomsRuntime.startBlePairing(force = force) }
     override fun stop() { MuseRoomsRuntime.stopBlePairing() }
-}
-
-private object RuntimeWake : WakeControls {
-    override fun setSensitivity(next: WakeSensitivity) { MuseRoomsRuntime.setWakeSensitivity(next) }
-    override fun useOwn(own: Boolean) { MuseRoomsRuntime.useOwnWakeWord(own) }
 }

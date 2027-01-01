@@ -1,246 +1,362 @@
 package io.github.muserooms.ui.settings
 
 import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.provider.Settings
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Switch
 import android.widget.TextView
 import io.github.muserooms.R
-import io.github.muserooms.kiosk.Kiosk
-import io.github.muserooms.muse.wakeword.WakeSensitivity
-import io.github.muserooms.room.Sensors
-import io.github.muserooms.screen.ScreenGeometry
+import io.github.muserooms.input.KeyBinding
+import io.github.muserooms.input.OverlayDock
+import io.github.muserooms.service.CallPhase
+import io.github.muserooms.service.MuseRoomsRuntime
 import io.github.muserooms.service.MuseRoomsUiState
 import io.github.muserooms.service.OwnerPin
+import io.github.muserooms.service.RootHelper
 import io.github.muserooms.service.ScreenControls
 import io.github.muserooms.talk.ChatTargets
-import io.github.muserooms.talk.QuickActions
 import io.github.muserooms.ui.SegmentedChoice
-import io.github.muserooms.ui.label
-import io.github.muserooms.ui.place
-import io.github.muserooms.ui.roundButton
-import io.github.muserooms.wake.WakeWords
+import io.github.muserooms.ui.overlay.WarmOverlayTheme
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
-/** What the settings need of the screen they cover. */
+/** What the settings dashboard needs of the host activity. */
 internal interface SettingsHost {
-    /** Somebody uses the screen. */
     fun touched()
     fun close()
     fun message(text: String)
-    fun askRecordCalls()
+    fun requestMicPermission()
 }
 
-/** The settings over the home screen: [build] makes them once, [render] shows the state. */
+/**
+ * Sharp native-dp/sp Settings console matching the warm-ivory ("素笺浅米") call card theme.
+ * Organized into four focused sections: Key & Overlay, Voice & Chat, Device Link, Permissions & Security.
+ */
 internal class SettingsScreen(
-    private val activity: Activity, private val geo: ScreenGeometry, scope: CoroutineScope, private val host: SettingsHost, private val app: ScreenControls,
-    cards: MuseCards, private val pickers: SettingsPickers, private val tokenDialog: TokenDialog,
-    private val owner: OwnerGate, private val pin: OwnerPin, private val restTime: RestTime, badges: AppBadges,
+    private val activity: Activity,
+    private val scope: CoroutineScope,
+    private val host: SettingsHost,
+    private val app: ScreenControls,
+    private val pickers: SettingsPickers,
+    private val tokenDialog: TokenDialog,
+    private val owner: OwnerGate,
+    private val pin: OwnerPin,
 ) {
-    private val pane = SettingsPane(activity, host::touched)
-    private val quickActions = QuickActionsCard(activity, cards)
-    private val phoneNotices = PhoneNoticesCard(activity, cards, scope, badges)
-    private val museAccess = MuseAccessCard(activity, cards, app.phone)
-    private val widgetHosts = WidgetHostsCard(activity, cards, scope)
-    private val updates = UpdateRows(activity, scope, pickers, WhatsNewCard(activity, cards), app.updateApp, host::message)
+    private fun dp(v: Int): Int = WarmOverlayTheme.dp(activity, v)
+    private fun dpf(v: Float): Float = WarmOverlayTheme.dpf(activity, v)
 
-    private lateinit var wordRow: LinearLayout
-    private lateinit var word: TextView
-    private lateinit var sensitivity: LinearLayout
-    private lateinit var sensitivityChoice: SegmentedChoice
+    private val pane = SettingsPane(activity, host::touched)
+
+    private lateinit var headerAvatar: ImageView
+    private lateinit var headerTitle: TextView
+    private lateinit var headerDot: View
+    private lateinit var keyStatus: TextView
+    private lateinit var bindButton: TextView
+    private lateinit var dockChoice: SegmentedChoice
+    private lateinit var testCallButton: TextView
+    private lateinit var previewCardButton: TextView
+    private lateinit var testNoticeButton: TextView
+
     private lateinit var modeChoice: SegmentedChoice
     private lateinit var silenceChoice: SegmentedChoice
     private lateinit var chatButton: TextView
-    private lateinit var quickSwitch: Switch
-    private lateinit var phoneButton: TextView
-    private lateinit var phoneAutoSwitch: Switch
-    private lateinit var phoneRequiredSwitch: Switch
-    private lateinit var recordCallsSwitch: Switch
-    private lateinit var sensorLogSwitch: Switch
-    private lateinit var autoDimChoice: SegmentedChoice
+
+    private lateinit var linkRowStatus: TextView
     private lateinit var pairStatus: TextView
     private lateinit var tokenStatus: TextView
+
+    private lateinit var permStatus: TextView
+    private lateinit var batteryStatus: TextView
     private lateinit var pinStatus: TextView
     private lateinit var pinButton: TextView
     private lateinit var pinClearButton: TextView
-    private lateinit var updateRow: View
-    private var devicePage = 0
 
-    fun build() = FrameLayout(activity).apply {
-        setBackgroundColor(0xFF11172E.toInt())
-        visibility = View.GONE
-        isClickable = true
-        place(activity.label(activity.getString(R.string.settings_title), 30, true).apply {
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        }, 40, 24, 400, 54)
-        place(activity.roundButton(R.drawable.ic_close, activity.getString(R.string.cd_close)) { host.close() }, geo.designW - 94, 24, 54, 54)
-        place(pane.rail, 24, 96, SETTINGS_RAIL_W, geo.designH - 96 - 16)
-        place(pane.scroll, SETTINGS_PANE_X, 88, geo.designW - SETTINGS_PANE_X, geo.designH - 88)
-        addTalk()
-        addQuick()
-        addPhone()
-        addScreen()
-        addMuse()
-        addDevice()
-        pane.select(0)
-    }
+    private var lastAvatarBitmap: Bitmap? = null
+    private var circularAvatar: Bitmap? = null
 
-    /** Turns to the first group, where the wake word is chosen. */
-    fun showWakeWord() = pane.select(0)
-
-    /** Turns to the update row. */
-    fun showUpdate() {
-        pane.select(devicePage)
-        pane.scroll.post { pane.scroll.smoothScrollTo(0, updateRow.top - 120) }
-    }
-
-    private fun addTalk() {
-        pane.section(activity.getString(R.string.settings_section_talk), R.drawable.ic_mic)
-        // Only once a word was learned from the owner's voice.
-        wordRow = pane.row(activity.getString(R.string.settings_row_wake_word))
-        word = wordRow.picker { pickers.showWakeWord() }
-        sensitivity = pane.row(activity.getString(R.string.settings_row_sensitivity, WakeWords.HEY_MUSE))
-        renderWakeWord(WakeWords.state.value)
-        sensitivityChoice = sensitivity.choice(listOf(R.string.settings_sensitivity_low, R.string.settings_sensitivity_default, R.string.settings_sensitivity_high).map(activity::getString)) {
-            app.wake.setSensitivity(SENSITIVITIES[it])
+    fun build(): FrameLayout {
+        val root = FrameLayout(activity).apply {
+            setBackgroundColor(SCREEN_BG)
+            visibility = View.GONE
+            isClickable = true
         }
-        val modes = pane.row(activity.getString(R.string.settings_row_call_mode))
+
+        // Top header bar: compact Muse avatar + title + connection dot on left, circular close button on right
+        headerAvatar = ImageView(activity).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageResource(R.drawable.ic_person)
+            setColorFilter(WarmOverlayTheme.ICON_MUTED)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFFE1DACB.toInt())
+            }
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
+            clipToOutline = true
+        }
+        headerTitle = TextView(activity).apply {
+            text = "MuseRooms"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(WarmOverlayTheme.TEXT_PRIMARY)
+            includeFontPadding = false
+        }
+        headerDot = View(activity).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(WarmOverlayTheme.RING_IDLE)
+            }
+        }
+        val headerLeft = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(headerAvatar, LinearLayout.LayoutParams(dp(36), dp(36)))
+            addView(headerTitle, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) })
+            addView(headerDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(8) })
+        }
+
+        val closeBtn = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(WarmOverlayTheme.ICON_MUTED)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFFE6DFD2.toInt())
+                setStroke(dp(1), 0x80FFFFFF.toInt())
+            }
+            contentDescription = activity.getString(R.string.cd_close)
+            setOnClickListener { host.close() }
+        }
+
+        val topBar = FrameLayout(activity).apply {
+            addView(headerLeft, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL))
+            addView(closeBtn, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.END or Gravity.CENTER_VERTICAL))
+        }
+
+        val contentRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+            addView(pane.rail, LinearLayout.LayoutParams(dp(208), MATCH_PARENT).apply { marginEnd = dp(20) })
+            addView(pane.scroll, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        }
+
+        val shell = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(28), dp(22), dp(28), dp(24))
+            addView(topBar, LinearLayout.LayoutParams(MATCH_PARENT, dp(48)))
+            addView(contentRow, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(18) })
+        }
+
+        root.addView(shell, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        addKeyAndOverlaySection()
+        addVoiceAndChatSection()
+        addDeviceLinkSection()
+        addPermissionsAndSecuritySection()
+        pane.select(0)
+        return root
+    }
+
+    private fun addKeyAndOverlaySection() {
+        pane.section("按键与悬浮", R.drawable.ic_bolt)
+
+        val keyRow = pane.row("物理按键")
+        keyStatus = keyRow.status()
+        bindButton = keyRow.option("录制按键") {
+            if (KeyBinding.isCapturing) {
+                KeyBinding.isCapturing = false
+                KeyBinding.onCaptured = null
+                render(app.state.value, lastAvatarBitmap)
+            } else {
+                KeyBinding.isCapturing = true
+                KeyBinding.onCaptured = { trigger ->
+                    KeyBinding.onCaptured = null
+                    host.message("已绑定: ${trigger.label()}")
+                    render(app.state.value, lastAvatarBitmap)
+                }
+                host.message("请按下目标按键...")
+                render(app.state.value, lastAvatarBitmap)
+            }
+        }
+        keyRow.option("重置") {
+            KeyBinding.isCapturing = false
+            KeyBinding.onCaptured = null
+            KeyBinding.resetDefault(activity)
+            host.message("已重置为 ${KeyBinding.triggerLabel(activity)}")
+            render(app.state.value, lastAvatarBitmap)
+        }
+        keyRow.option("清除") {
+            KeyBinding.isCapturing = false
+            KeyBinding.onCaptured = null
+            KeyBinding.clearTrigger(activity)
+            host.message("已清除物理按键绑定")
+            render(app.state.value, lastAvatarBitmap)
+        }
+
+        val dockRow = pane.row("通话大卡片位置")
+        dockChoice = dockRow.choice(OverlayDock.entries.map { it.label }) { idx ->
+            dockChoice.choose(idx)
+            KeyBinding.setOverlayDock(activity, OverlayDock.entries[idx])
+        }
+
+        val debugRow = pane.row("悬浮调试")
+        testCallButton = debugRow.option("测试通话") {
+            if (!KeyBinding.isOverlayAllowed(activity)) {
+                host.message("请先授权悬浮窗权限")
+            }
+            MuseRoomsRuntime.onShortKeyPress()
+        }
+        previewCardButton = debugRow.option("预览卡片") {
+            if (!KeyBinding.isOverlayAllowed(activity)) {
+                host.message("请先授权悬浮窗权限")
+            } else {
+                MuseRoomsRuntime.toggleCallPreview()
+            }
+        }
+        testNoticeButton = debugRow.option("测试文字") {
+            if (!KeyBinding.isOverlayAllowed(activity)) {
+                host.message("请先授权悬浮窗权限")
+            } else if (app.state.value.pinnedNotice.isNotBlank()) {
+                MuseRoomsRuntime.dismissPinnedNotice()
+            } else {
+                MuseRoomsRuntime.showPinnedNotice("下午 3 点产品评审，左右滑动此卡片可取消。")
+            }
+        }
+    }
+
+    private fun addVoiceAndChatSection() {
+        pane.section("语音与对话", R.drawable.ic_mic)
+
+        chatButton = pane.row("当前对话分支").picker { pickers.showChat() }
+
+        val modes = pane.row("通话模式")
         modeChoice = modes.choice(listOf(R.string.settings_mode_voice, R.string.settings_mode_video).map(activity::getString)) {
             if (app.state.value.videoCallEnabled != (it == 1)) app.talk.toggleVideo()
         }
-        // How long a call waits through silence before it hangs up.
-        val silence = pane.row(activity.getString(R.string.settings_row_silence))
+
+        val silence = pane.row("静默挂断等待")
         silenceChoice = silence.choice(listOf(R.string.settings_silence_short, R.string.settings_silence_standard, R.string.settings_silence_long).map(activity::getString)) {
             app.talk.setSilenceLength(it)
         }
-        chatButton = pane.row(activity.getString(R.string.settings_row_chat)).picker { pickers.showChat() }
     }
 
-    private fun addQuick() {
-        pane.section(activity.getString(R.string.settings_section_quick), R.drawable.ic_bolt)
-        quickSwitch = activity.museSwitch(activity.getString(R.string.settings_row_quick)) { QuickActions.setEnabled(it) }
-        quickSwitch.isChecked = QuickActions.enabled.value
-        // Two lines: the name, and in a few words what it does.
-        pane.row(activity.getString(R.string.settings_row_quick)).apply {
-            (getChildAt(0) as TextView).apply {
-                text = android.text.SpannableStringBuilder(activity.getString(R.string.settings_row_quick)).apply {
-                    append("\n")
-                    val start = length
-                    append(activity.getString(R.string.settings_row_quick_hint))
-                    setSpan(android.text.style.AbsoluteSizeSpan(16), start, length, 0)
-                    setSpan(android.text.style.ForegroundColorSpan(0x99FFFFFF.toInt()), start, length, 0)
-                }
-                setLineSpacing(4f, 1f)
-            }
-            layoutParams = (layoutParams as LinearLayout.LayoutParams).apply { height = 88 }
-            (getChildAt(0).layoutParams as LinearLayout.LayoutParams).height = 88
-            addView(quickSwitch, 90, 60)
-        }
-        pane.row(activity.getString(R.string.settings_row_quick_list)).option(activity.getString(R.string.settings_action_show)) { quickActions.show() }
-    }
+    private fun addDeviceLinkSection() {
+        pane.section("设备连接", R.drawable.ic_bluetooth)
 
-    private fun addPhone() {
-        pane.section(activity.getString(R.string.settings_section_phone), R.drawable.ic_smartphone)
-        phoneButton = pane.row(activity.getString(R.string.settings_row_phone)).picker { pickers.showPhone(turnOn = false) }
-        // The Echo Show asks the set device to connect while it is away (a system install only).
-        phoneAutoSwitch = activity.museSwitch(activity.getString(R.string.settings_row_phone_auto)) { on ->
-            when {
-                on && !app.phone.canReach() -> {
-                    phoneAutoSwitch.isChecked = false
-                    host.message(activity.getString(R.string.settings_phone_auto_unavailable))
-                }
-                on && app.phone.address == null -> {
-                    phoneAutoSwitch.isChecked = false
-                    pickers.showPhone(turnOn = false)
-                }
-                else -> app.phone.setAutoConnect(on)
-            }
+        val linkRow = pane.row("Muse 在线状态")
+        linkRowStatus = linkRow.status()
+        linkRow.option("重连") {
+            MuseRoomsRuntime.reconnectNow()
+            host.message("正在重连...")
         }
-        pane.row(activity.getString(R.string.settings_row_phone_auto)).addView(phoneAutoSwitch, 90, 60)
-        // Talk only while the device the owner set is connected over Bluetooth.
-        phoneRequiredSwitch = activity.museSwitch(activity.getString(R.string.settings_row_phone_required)) { on ->
-            // Turning it on with no device set asks for one; cancelling leaves it off.
-            if (on && app.phone.address == null) {
-                phoneRequiredSwitch.isChecked = false
-                pickers.showPhone(turnOn = true)
-            } else {
-                app.phone.setRequired(on)
-            }
-        }
-        pane.row(activity.getString(R.string.settings_row_phone_required)).addView(phoneRequiredSwitch, 90, 60)
-        // Only an Echo Show set up to take the phone's calls can record them.
-        recordCallsSwitch = activity.museSwitch(activity.getString(R.string.settings_row_record_calls)) { on ->
-            if (on) {
-                recordCallsSwitch.isChecked = false
-                host.askRecordCalls()
-            } else app.phone.setRecordCalls(false)
-        }
-        if (app.phone.echo != null) pane.row(activity.getString(R.string.settings_row_record_calls)).addView(recordCallsSwitch, 90, 60)
-        // Which of the iPhone's apps may show their notifications here.
-        pane.row(activity.getString(R.string.settings_row_phone_notices)).option(activity.getString(R.string.settings_action_change)) { phoneNotices.show() }
-        // Kept on this device; Muse gets it only with the owner's yes.
-        sensorLogSwitch = activity.museSwitch(activity.getString(R.string.settings_row_sensor_log)) { Sensors.setLogging(it) }
-        pane.row(activity.getString(R.string.settings_row_sensor_log)).addView(sensorLogSwitch, 90, 60)
-        // What of the iPhone Muse may see: its notifications, calls and contacts.
-        pane.row(activity.getString(R.string.settings_row_muse_access)).option(activity.getString(R.string.settings_action_change)) { museAccess.show() }
-    }
 
-    private fun addScreen() {
-        pane.section(activity.getString(R.string.settings_section_screen), R.drawable.ic_screen)
-        pane.row(activity.getString(R.string.settings_row_widget_hosts)).option(activity.getString(R.string.settings_action_change)) { widgetHosts.show() }
-        // Off or a number of idle minutes before Muse goes to sleep.
-        val sleep = pane.row(activity.getString(R.string.settings_row_auto_dim))
-        autoDimChoice = sleep.choice(listOf(activity.getString(R.string.settings_auto_sleep_off)) + RestTime.CHOICES.map { activity.getString(R.string.settings_minutes, it) }) { index ->
-            restTime.choose(index)
-            host.touched()
-            render(app.state.value)
-        }
-    }
-
-    private fun addMuse() {
-        pane.section(activity.getString(R.string.settings_section_muse), R.drawable.ic_bluetooth)
-        val pairing = pane.row(activity.getString(R.string.settings_row_pairing))
+        val pairing = pane.row("设备配对")
         pairStatus = pairing.status()
         pairing.option(activity.getString(R.string.settings_action_repair)) {
-            host.close()
             app.pairing.openSetupStep(2)
         }
-        val token = pane.row(activity.getString(R.string.settings_row_token))
+
+        val token = pane.row("SDK 密钥")
         tokenStatus = token.status()
         token.option(activity.getString(R.string.settings_action_change)) {
-            host.close()
             tokenDialog.show()
         }
     }
 
-    private fun addDevice() {
-        devicePage = pane.section(activity.getString(R.string.settings_section_device), R.drawable.ic_gear)
-        val pinRow = pane.row(activity.getString(R.string.settings_row_pin))
+    private fun addPermissionsAndSecuritySection() {
+        pane.section("权限与安全", R.drawable.ic_gear)
+
+        val permRow = pane.row("系统权限")
+        permStatus = permRow.status()
+        permRow.option("Root授权", primary = true) {
+            scope.launch {
+                val res = RootHelper.grantAllPermissions(activity)
+                MuseRoomsRuntime.refreshPermissions()
+                render(app.state.value, lastAvatarBitmap)
+                host.message(if (res.ok) "Root 授权完成" else "未检测到 Root，请使用右侧手动授权")
+            }
+        }
+        permRow.option("无障碍") {
+            runCatching { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+        permRow.option("悬浮窗") {
+            runCatching {
+                activity.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}")),
+                )
+            }
+        }
+        permRow.option("麦克风") {
+            if (KeyBinding.hasMicPermission(activity)) host.message("麦克风已授权")
+            else host.requestMicPermission()
+        }
+
+        val batteryRow = pane.row("后台保活")
+        batteryStatus = batteryRow.status()
+        batteryRow.option("省电白名单") {
+            if (KeyBinding.isBatteryIgnored(activity)) {
+                host.message("已在省电白名单中")
+            } else {
+                runCatching {
+                    @android.annotation.SuppressLint("BatteryLife")
+                    val intent = Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:${activity.packageName}"),
+                    )
+                    activity.startActivity(intent)
+                }.onFailure {
+                    runCatching { activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                }
+            }
+        }
+
+        val pinRow = pane.row("访问密码 (PIN)")
         pinStatus = pinRow.status()
         pinButton = pinRow.option(activity.getString(R.string.settings_action_change)) { owner.setNewPin() }
         pinClearButton = pinRow.option(activity.getString(R.string.settings_action_pin_clear)) {
             pin.clear()
-            render(app.state.value)
-        }
-        updateRow = updates.addTo(pane)
-        pane.row(activity.getString(R.string.settings_action_system_settings)).option(activity.getString(R.string.settings_action_open)) {
-            host.close()
-            Kiosk.openSystemSettings(activity)
+            render(app.state.value, lastAvatarBitmap)
         }
     }
 
-    fun renderWakeWord(words: WakeWords.State) {
-        // The owner's own word is private: the sample screens show the usual one.
-        val phrase = if (app.state.value.previewTime != null) WakeWords.HEY_MUSE else words.phrase
-        wordRow.visibility = if (words.own == null) View.GONE else View.VISIBLE
-        word.text = activity.dropdown(activity.getString(R.string.settings_wake_quoted, phrase))
-        (sensitivity.getChildAt(0) as TextView).text = activity.getString(R.string.settings_row_sensitivity, phrase)
-    }
+    fun render(st: MuseRoomsUiState, avatarBitmap: Bitmap? = lastAvatarBitmap) {
+        updateHeader(st, avatarBitmap)
 
-    fun render(st: MuseRoomsUiState) {
-        renderWakeWord(WakeWords.state.value)
+        val trigger = KeyBinding.currentTrigger(activity)
+        keyStatus.text = if (KeyBinding.isCapturing) {
+            "等待按下物理按键..."
+        } else {
+            "当前按键: ${trigger.label()}"
+        }
+        bindButton.text = if (KeyBinding.isCapturing) "取消录制" else "录制按键"
+
+        dockChoice.choose(KeyBinding.overlayDock(activity).ordinal)
+        val inCall = st.callPhase != CallPhase.IDLE
+        testCallButton.text = if (inCall) "挂断通话" else "测试通话"
+        previewCardButton.text = if (st.previewCallCard) "关闭预览" else "预览卡片"
+        testNoticeButton.text = if (st.pinnedNotice.isNotBlank()) "关闭文字" else "测试文字"
+
         val selectedChat = st.chats?.selected
         chatButton.text = when (selectedChat) {
             null -> activity.getString(R.string.settings_chat_load_error)
@@ -248,39 +364,78 @@ internal class SettingsScreen(
             else -> activity.dropdown(selectedChat)
         }
         chatButton.isEnabled = st.isPaired && st.chats != null
-        phoneButton.text = activity.dropdown(when {
-            st.phoneName.isEmpty() -> activity.getString(R.string.settings_phone_none)
-            st.phoneConnected -> activity.getString(R.string.settings_phone_connected, st.phoneName)
-            else -> activity.getString(R.string.settings_phone_away, st.phoneName)
-        })
-        phoneRequiredSwitch.isChecked = st.phoneRequired
-        phoneAutoSwitch.isChecked = st.phoneAutoConnect
-        recordCallsSwitch.isChecked = st.recordCalls
-        sensorLogSwitch.isChecked = Sensors.logging.value
-        quickSwitch.isChecked = QuickActions.enabled.value
-        updates.render()
-        phoneAutoSwitch.alpha = if (st.phoneCanReach) 1f else 0.45f
-        sensitivityChoice.choose(SENSITIVITIES.indexOf(st.wakeSensitivity))
         modeChoice.choose(if (st.videoCallEnabled) 1 else 0)
         silenceChoice.choose(st.silenceLength)
-        autoDimChoice.choose(restTime.index)
+
+        linkRowStatus.text = when {
+            !st.isPaired -> "未配对"
+            st.linkConnected -> "${st.museName} 已在线 (${st.linkStatusText})"
+            else -> st.linkStatusText
+        }
+        linkRowStatus.setTextColor(if (st.linkConnected) STATUS_OK else WarmOverlayTheme.TEXT_SECONDARY)
+        pairStatus.text = activity.getString(
+            R.string.settings_pair_status,
+            st.bleName,
+            if (st.isPaired) st.linkStatusText else activity.getString(R.string.settings_pair_disconnected),
+        )
+        tokenStatus.text = if (st.hasSdkToken) {
+            activity.getString(R.string.settings_token_registered)
+        } else {
+            activity.getString(R.string.settings_token_unregistered)
+        }
+
+        val acc = KeyBinding.isAccessibilityEnabled(activity)
+        val ovl = KeyBinding.isOverlayAllowed(activity)
+        val mic = KeyBinding.hasMicPermission(activity)
+        val bat = KeyBinding.isBatteryIgnored(activity)
+        fun mark(name: String, ok: Boolean) = (if (ok) "✓" else "✗") + name
+        permStatus.text = listOf(
+            mark("无障碍", acc),
+            mark("悬浮窗", ovl),
+            mark("麦克风", mic),
+        ).joinToString("  ")
+        permStatus.setTextColor(if (acc && ovl && mic) STATUS_OK else STATUS_WARN)
+        batteryStatus.text = if (bat) "✓ 已加入省电白名单" else "✗ 建议开启以防锁屏断连"
+        batteryStatus.setTextColor(if (bat) STATUS_OK else STATUS_WARN)
+
         val pinSet = pin.isSet
         pinStatus.text = activity.getString(if (pinSet) R.string.settings_pin_set else R.string.settings_pin_unset)
-        pinStatus.setTextColor(if (pinSet) 0xFFB4C1DF.toInt() else 0xFFFFB4A8.toInt())
+        pinStatus.setTextColor(if (pinSet) WarmOverlayTheme.TEXT_SECONDARY else STATUS_WARN)
         pinButton.text = activity.getString(if (pinSet) R.string.settings_action_change else R.string.settings_action_pin_set)
         pinClearButton.visibility = if (pinSet) View.VISIBLE else View.GONE
-        tokenStatus.text = if (st.hasSdkToken) activity.getString(R.string.settings_token_registered) else activity.getString(R.string.settings_token_unregistered)
-        pairStatus.text = activity.getString(R.string.settings_pair_status, st.bleName,
-            if (st.isPaired) st.linkStatusText else activity.getString(R.string.settings_pair_disconnected))
     }
 
-    /** Shows what is known of a newer version, now. */
-    fun renderUpdate() = updates.render()
+    private fun updateHeader(st: MuseRoomsUiState, avatarBitmap: Bitmap?) {
+        val name = st.museName.ifBlank { "MuseRooms" }
+        if (headerTitle.text != name) headerTitle.text = name
+        (headerDot.background as? GradientDrawable)?.setColor(
+            if (st.linkConnected) WarmOverlayTheme.RING_LISTENING else WarmOverlayTheme.RING_IDLE,
+        )
+        if (avatarBitmap == null) {
+            if (lastAvatarBitmap != null) {
+                lastAvatarBitmap = null
+                circularAvatar = null
+                headerAvatar.setImageResource(R.drawable.ic_person)
+                headerAvatar.setColorFilter(WarmOverlayTheme.ICON_MUTED)
+                headerAvatar.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xFFE1DACB.toInt())
+                }
+                headerAvatar.setPadding(dp(7), dp(7), dp(7), dp(7))
+            }
+        } else if (avatarBitmap !== lastAvatarBitmap) {
+            lastAvatarBitmap = avatarBitmap
+            circularAvatar = WarmOverlayTheme.cropCircleBitmap(avatarBitmap)
+            headerAvatar.clearColorFilter()
+            headerAvatar.background = null
+            headerAvatar.setPadding(0, 0, 0, 0)
+            headerAvatar.setImageBitmap(circularAvatar)
+        }
+    }
 
     private companion object {
-        const val SETTINGS_RAIL_W = 216
-        const val SETTINGS_PANE_X = 264
-        /** In the order of the settings row. */
-        val SENSITIVITIES = listOf(WakeSensitivity.LOW, WakeSensitivity.DEFAULT, WakeSensitivity.HIGH)
+        const val SCREEN_BG = 0xFFEAE4D8.toInt()
+        const val STATUS_OK = 0xFF4C8054.toInt()
+        const val STATUS_WARN = 0xFFC45249.toInt()
     }
 }

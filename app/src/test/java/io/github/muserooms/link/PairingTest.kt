@@ -6,7 +6,6 @@ import io.github.muserooms.muse.protocol.GadgetStateStore
 import io.github.muserooms.muse.protocol.LinkSession
 import io.github.muserooms.muse.protocol.ServiceEvent
 import io.github.muserooms.muse.protocol.WaitReason
-import io.github.muserooms.room.PinnedNotes
 import io.github.muserooms.service.AppTexts
 import io.github.muserooms.service.ErrorSeverity
 import io.github.muserooms.service.MuseRoomsRuntime
@@ -14,7 +13,6 @@ import io.github.muserooms.service.MuseRoomsUiState
 import io.github.muserooms.talk.ActiveCall
 import io.github.muserooms.talk.ChatTargets
 import io.github.muserooms.talk.EndCallSender
-import io.github.muserooms.wake.WakeCallGuard
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
@@ -46,8 +44,6 @@ class PairingTest {
     private val state = MutableStateFlow(MuseRoomsUiState())
     private val texts = AppTexts { null }
     private val calls = ActiveCall { 0L }
-    private val notePrefs = FakePrefs()
-    private val notes = PinnedNotes { notePrefs }
 
     /** What is launched does not run: the service would look for a network. */
     private val scope = CoroutineScope(SupervisorJob() + object : CoroutineDispatcher() {
@@ -65,15 +61,15 @@ class PairingTest {
         override fun clearWifiWarning() = Unit
         override fun serviceWaits(reason: WaitReason) = Unit
         override fun mainChatNames() = emptySet<String>()
-        override fun savedPinned(ownerKey: String) = notes.saved(ownerKey)
+        override fun savedPinned(ownerKey: String) = ""
         override fun connected(session: LinkSession, ownerKey: String) = Unit
         override fun unpaired(hangupReason: String, message: String) = Unit
     }
     private val links = LinkCoordinator(scope, { store }, { true }, { false }, { false }, MuseRoomsRuntime::buildDeviceDescription)
-    private val endCalls = EndCallSender(scope, state, { store }, { null }, WakeCallGuard(), texts, {})
+    private val endCalls = EndCallSender(scope, state, { store }, { null }, texts, {})
     private val link = MuseLink(scope, state, Any(), { store }, { storeDir }, links, endCalls, texts, linkRoom)
     private val avatars = AvatarRounds(scope, state, Any(), { store }, { storeDir }, { true }, link)
-    private val saved = SavedOwner(state, { store }, { storeDir }, texts, notes, { true }, { link.isLive(it) }, { emptySet() })
+    private val saved = SavedOwner(state, { store }, { storeDir }, texts, { true }, { link.isLive(it) }, { emptySet() })
     private val radio = object : PairingWindow.Radio {
         override val ready = true
         override fun newServer(events: PairingWindow.Events) = object : PairingWindow.Server {
@@ -93,13 +89,11 @@ class PairingTest {
         store.saveNewPairing(testPairing("hanako").copy(sdkTokenHint = GadgetStateStore.sdkTokenHint(token)))
         room.mkdirs()
         File(room, "scene.json").writeText("{}")
-        notes.save("hanako", "Dentist at 10")
         ChatTargets("Cooking", mapOf("Cooking" to UUID.randomUUID().toString()), "vm-1").save(storeDir, "hanako")
         saved.show()
         state.value = state.value.copy(transcriptText = "What Hanako said", museName = "Jolly", suspendedVmId = "vm-1")
         calls.begin("hanako") { true }
         assertEquals("Cooking", state.value.chats?.selected)
-        assertEquals("Dentist at 10", state.value.pinnedNotice)
         steps.clear()
     }
 
@@ -213,7 +207,6 @@ class PairingTest {
     @Test fun afterARestartTheOwnersThingsAreThere() {
         state.value = MuseRoomsUiState()
         saved.show()
-        assertEquals("Dentist at 10", state.value.pinnedNotice)
         assertEquals("Cooking", state.value.chats?.selected)
         assertEquals("", state.value.transcriptText)
         assertTrue(state.value.hasSdkToken)

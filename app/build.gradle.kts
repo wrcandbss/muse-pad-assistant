@@ -5,26 +5,18 @@ plugins {
 }
 
 val museGadgetSdkVersion = libs.versions.museGadget.get()
-// The day of the commit this build is made from (shown beside the version in the settings).
-val commitDate: String = runCatching {
-    providers.exec { commandLine("git", "log", "-1", "--format=%cs") }.standardOutput.asText.get().trim()
-}.getOrDefault("").takeIf { Regex("\\d{4}-\\d{2}-\\d{2}").matches(it) } ?: ""
 
 android {
     namespace = "io.github.muserooms"
     compileSdk = 35
 
     defaultConfig {
-        // The installed app keeps its original ID so updates keep its data and device-owner status.
         applicationId = "io.github.muserooms"
         minSdk = 30
         targetSdk = 34
         versionCode = 15
         versionName = "0.5.0"
         buildConfigField("String", "MUSE_GADGET_SDK_VERSION", "\"$museGadgetSdkVersion\"")
-        // Where the app looks for new versions (GitHub Releases).
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"muserooms/android\"")
-        buildConfigField("String", "BUILD_DATE", "\"$commitDate\"")
     }
 
     buildFeatures {
@@ -155,9 +147,6 @@ dependencies {
     // Document-start scripts for widget pages (WebRTC is removed before a page runs).
     implementation(libs.androidx.webkit)
     implementation(libs.muse.gadget.mediartc)
-    implementation(libs.muse.gadget.wakeword)
-    // Runs the speech model behind the owner's own wake word.
-    implementation(libs.litert)
 
     testImplementation(libs.junit)
     testImplementation(libs.json)

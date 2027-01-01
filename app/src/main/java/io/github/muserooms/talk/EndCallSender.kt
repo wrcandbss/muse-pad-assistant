@@ -11,7 +11,6 @@ import io.github.muserooms.muse.protocol.sendEndCall
 import io.github.muserooms.service.AppTexts
 import io.github.muserooms.service.ErrorSeverity
 import io.github.muserooms.service.MuseRoomsUiState
-import io.github.muserooms.wake.WakeCallGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
@@ -34,7 +33,6 @@ internal class EndCallSender(
     private val store: () -> GadgetStateStore?,
     /** The control link that is open now. */
     private val controlLink: () -> OwnedControlSession?,
-    private val wakeCalls: WakeCallGuard,
     private val texts: AppTexts,
     private val reconnect: () -> Unit,
 ) {
@@ -80,7 +78,7 @@ internal class EndCallSender(
         endWarningText = warning
         _state.update { s ->
             if (s.pairedOwnerKey != ownerKey) s else s.copy(
-                wakeListeningActive = false, errorSeverity = ErrorSeverity.NETWORK_WARNING,
+                errorSeverity = ErrorSeverity.NETWORK_WARNING,
                 errorMessage = warning,
             )
         }
@@ -135,7 +133,6 @@ internal class EndCallSender(
                 EndCallResult.UNCONFIRMED
             }
             if (pendingEndCalls.complete(item, result)) {
-                wakeCalls.reset()
                 _state.update {
                     if (it.pairedOwnerKey == ownerKey && !pendingEndCalls.paused) clearWarning(it) else it
                 }

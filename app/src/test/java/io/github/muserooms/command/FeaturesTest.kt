@@ -9,7 +9,7 @@ import org.junit.Test
 
 class FeaturesTest {
     @Test fun everyTopicHasAGuideOfItsOwn() {
-        assertEquals(listOf("scene", "widgets", "notices", "browser", "phone", "wakeword"), Features.topics)
+        assertEquals(emptyList<String>(), Features.topics)
         assertEquals(Features.topics.size, Features.topics.map { Features.guide(it) }.distinct().size)
         assertTrue(Features.topics.all { Features.guide(it)!!.isNotBlank() })
         assertNull(Features.guide("nothing"))

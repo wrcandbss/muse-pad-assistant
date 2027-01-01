@@ -42,7 +42,7 @@ internal class CallFailures(
     /** The conversation of [request] is over because of [failure]. Muse's own call and a held phone call have their own cards. */
     fun failed(request: CallRequest, failure: CallFailure) {
         val st = _state.value
-        if (request.greeting || request.answering || st.museCalling || st.phoneHeld) return
+        if (request.greeting || request.answering || st.museCalling) return
         val chat = request.chats?.selected?.takeIf { request.threadId == null && request.destination != null }
         scope.launch {
             var shown = failure

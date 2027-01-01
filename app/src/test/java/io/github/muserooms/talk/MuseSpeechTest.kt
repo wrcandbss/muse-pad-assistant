@@ -21,21 +21,18 @@ class MuseSpeechTest {
     private val steps = mutableListOf<String>()
     private val state = MutableStateFlow(MuseRoomsUiState())
     private var inCall = false
-    private var onPhone = false
     private var whileDownloading = {}
     private var app: Context? = FakeContext(File("unused"))
 
     private inner class Voice : RecordedVoice {
         override var playing = false
         var length = 4_000
-        var onStart = {}
         lateinit var ends: () -> Unit
         override suspend fun play(mp3: ByteArray, limitMs: Int, onEnd: () -> Unit): Int {
             steps += "play ${mp3.size} bytes"
             if (length == 0) throw IOException("not playable")
             playing = true
             ends = { playing = false; onEnd() }
-            onStart()
             return length
         }
         override fun stop() { playing = false; steps += "stop" }
@@ -43,23 +40,19 @@ class MuseSpeechTest {
 
     private val voice = Voice()
     private val sound = MuseSound({ inCall }, voice) { null }
-    private val speech = MuseSpeech(state, sound, voice, object : MuseSpeech.Music {
-        override fun lower(ctx: Context) { steps += "music down" }
-        override fun raise(ctx: Context) { steps += "music up" }
-    }, { app }, { inCall }, { onPhone }, { _, file, _ -> steps += "fetch $file"; whileDownloading(); ByteArray(3) })
+    private val speech = MuseSpeech(state, sound, voice, { app }, { inCall }, { _, file, _ -> steps += "fetch $file"; whileDownloading(); ByteArray(3) })
 
     private fun speak(path: String = "/workspace/hello.mp3", onlyIf: (() -> Boolean)? = null): JSONObject =
         runBlocking { speech.speak(closedSession(), path, onlyIf) }
 
-    @Test fun theMusicIsDownWhileMuseTalks() {
+    @Test fun museSpeaksAndClearsState() {
         val told = speak()
-        assertEquals(listOf("fetch workspace/hello.mp3", "music down", "play 3 bytes"), steps)
+        assertEquals(listOf("fetch workspace/hello.mp3", "play 3 bytes"), steps)
         assertTrue(state.value.museSpeaking)
         assertEquals(4_000, told.getInt("duration_ms"))
         assertFalse(told.getBoolean("truncated"))
         voice.ends()
         assertFalse(state.value.museSpeaking)
-        assertEquals("music up", steps.last())
     }
 
     @Test fun aLongMessageIsCutAndMuseIsTold() {
@@ -72,29 +65,12 @@ class MuseSpeechTest {
     @Test fun nothingIsFetchedWhenItCouldNotPlay() {
         inCall = true
         assertRefused("busy") { speak() }
-        inCall = false; onPhone = true
-        assertRefused("busy") { speak() }
-        onPhone = false; voice.playing = true
+        inCall = false; voice.playing = true
         assertRefused("busy") { speak() }
         voice.playing = false; app = null
         assertRefused("unavailable") { speak() }
         for (path in listOf("", "/", "../secret.mp3", "a/../b.mp3", "a\\b.mp3", "a\nb.mp3", "a".repeat(256))) assertRefused("bad_params") { speak(path) }
         assertEquals(emptyList<String>(), steps)
-    }
-
-    @Test fun aPhoneThatRingsDuringTheDownloadIsNotTalkedOver() {
-        whileDownloading = { onPhone = true }
-        assertRefused("busy") { speak() }
-        assertFalse(steps.any { it.startsWith("play") || it == "music down" })
-    }
-
-    @Test fun aPhoneThatRingsAsTheVoiceStartsStopsIt() {
-        voice.onStart = { onPhone = true }
-        assertRefused("interrupted") { speak() }
-        assertEquals(listOf("stop", "music up"), steps.takeLast(2))
-        assertFalse(state.value.museSpeaking)
-        onPhone = false
-        assertFalse("Muse's own call goes on without the message", speak { true }.getBoolean("queued"))
     }
 
     @Test fun aConversationThatOpenedMeanwhileComesFirst() {
@@ -112,10 +88,9 @@ class MuseSpeechTest {
         voice.length = 0
         assertRefused("not_mp3") { speak() }
         assertFalse(state.value.museSpeaking)
-        assertEquals("music up", steps.last())
     }
 
-    @Test fun aConversationThatStopsTheVoiceKeepsTheMusicDown() {
+    @Test fun aConversationThatStopsTheVoiceStopsItOnce() {
         speak()
         inCall = true
         speech.stop()

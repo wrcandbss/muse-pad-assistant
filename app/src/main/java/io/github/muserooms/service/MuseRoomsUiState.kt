@@ -1,8 +1,6 @@
 package io.github.muserooms.service
 
 import io.github.muserooms.muse.protocol.AvatarAssets
-import io.github.muserooms.muse.wakeword.WakeSensitivity
-import io.github.muserooms.phone.PhoneCalls
 import io.github.muserooms.talk.CallFailure
 import io.github.muserooms.talk.ChatTargets
 
@@ -58,32 +56,11 @@ data class MuseRoomsUiState(
     val pairingWindowOpen: Boolean = false,
     val pairingRemainingSec: Int = 0,
     val pairingStatusText: String = "",
-    val wakeSensitivity: WakeSensitivity = WakeSensitivity.DEFAULT,
-    val wakeListeningActive: Boolean = false,
-    val hardwareMicMuted: Boolean = false,
-    /** Muted with the red light turned off (a short press while muted): the owner wants it quiet. */
-    val micMuteQuiet: Boolean = false,
     /** Resting: the screen sleeps, with Muse's sleeping clip. */
     val resting: Boolean = false,
     /** How long a call waits through silence before hanging up: 0 short, 1 standard, 2 long. */
     val silenceLength: Int = 1,
-    /** The phone that must be connected over Bluetooth for talk; empty when talk is always allowed. */
-    /** The "talk only while the set device is connected" switch. */
-    val phoneRequired: Boolean = false,
-    val phoneName: String = "",
-    val phoneConnected: Boolean = false,
-    /** The phone's call as the screen shows it, or null. */
-    val callFace: io.github.muserooms.phone.CallFace? = null,
-    /** The set iPhone's calls. */
-    val phoneCalls: PhoneCalls = PhoneCalls(),
-    /** The owner's "connect automatically" switch, and whether this install may do it (privileged). */
-    val phoneAutoConnect: Boolean = false,
-    /** Phone calls taken here are recorded, for a summary by Muse. */
-    val recordCalls: Boolean = false,
-    /** The call that goes on now is being recorded. */
-    val callRecording: Boolean = false,
-    val phoneCanReach: Boolean = false,
-    /** Resting after idle time still hears the wake word; resting from the top button does not. */
+    /** Resting after idle time still listens; resting from the top button does not. */
     val restListens: Boolean = false,
     val micRms: Int = 0,
     val callPhase: CallPhase = CallPhase.IDLE,
@@ -95,8 +72,10 @@ data class MuseRoomsUiState(
      * quick action and the call closes.
      */
     val quickPending: Boolean = false,
-    /** The phone call waits while the owner talks to Muse. */
-    val phoneHeld: Boolean = false,
+    val pttRecording: Boolean = false,
+    val pttDurationMs: Long = 0L,
+    val pttMode: Boolean = false,
+    val previewCallCard: Boolean = false,
     val pinnedNotice: String = "",
     /** Muse's voice from `sound.speak` is playing: the room shows Muse talking. */
     val museSpeaking: Boolean = false,

@@ -1,96 +1,57 @@
-# MuseRooms
+# MuseRooms Assistant (Android Tablet / Smart Display Edition)
 
-[![CI](https://img.shields.io/github/actions/workflow/status/muserooms/android/ci.yml?branch=main&label=CI)](https://github.com/muserooms/android/actions/workflows/ci.yml)
-[![Coverage](https://img.shields.io/codecov/c/github/muserooms/android?branch=main&label=coverage&logo=codecov&logoColor=white)](https://codecov.io/gh/muserooms/android)
+一个面向 **Android 11+ 横屏平板、桌面副屏、智慧屏与中控屏** 改造的 [Muse](https://muse.ai/) 系统级全局语音助手客户端（基于 [muserooms/android](https://github.com/muserooms/android) 深度重构）。
 
-[日本語](docs/ja/README.md) · [简体中文](docs/zh-CN/README.md) · [繁體中文](docs/zh-TW/README.md)
+去除了原版 Echo Show 桌面启动器、唤醒词常驻录音与 Kiosk 锁定，改为**「全局实体按键拦截 + 按需开启麦克风 + 素笺浅米亮色磨砂全局浮窗 + 设置/配对面板」**形态，可在任意前台应用之上随时呼出通话、按住对讲或接收文字通知。
 
-MuseRooms turns a smart speaker with a screen into a Muse smart display. Say "Hey Muse" or tap the screen to talk to [Muse](https://muse.ai/) hands-free. Muse lives in a room on the standby screen, and the conversation shows as captions. It runs on Android 11 or later.
+---
 
-| | |
-| --- | --- |
-| ![Standby screen with the avatar's room](docs/images/home.jpg) | ![Now-playing card for music from a phone](docs/images/music.jpg) |
-| Standby: the avatar's room and the clock | Music from your phone, with the avatar's music clip |
-| ![A conversation with captions](docs/images/call.jpg) | ![The last conversation beside Muse](docs/images/talk.jpg) |
-| A conversation with live captions | The last conversation; tap to talk |
-| ![iPhone notifications over the clock](docs/images/notices.jpg) | ![An incoming call on the iPhone](docs/images/incoming-call.jpg) |
-| The iPhone's notifications, with the app's icon | An incoming call on the iPhone, beside Muse |
-| ![During a phone call](docs/images/phone-talking.jpg) | ![The player beside a conversation](docs/images/call-music.jpg) |
-| A call of the iPhone (Echo Show 5, 1st generation, after a setup of its own) | The music player during a conversation |
+## 核心特性
 
-The time, track, conversation, notifications and caller in these screenshots are samples.
+- **自由映射全局实体按键（免常驻麦克风）**
+  - 基于系统 `AccessibilityService` 拦截指定物理键（支持标准 Android `KeyEvent` 与 `scanCode` 扫描码兜底，也可随时清空绑定改用纯触控测试）：
+    - **短按（`< 320ms`）**：全局开关实时双向语音通话，或接听/挂断 Muse 来电。
+    - **长按（`>= 320ms`，对讲 PTT）**：按下瞬间本地缓冲 24 kHz PCM 语音并弹出声波条；松手即刻释放麦克风并发送整段语音，播报完成后自动收起。
+- **素笺浅米全局悬浮卡片（`TYPE_APPLICATION_OVERLAY`）**
+  - **通话大卡片（`340×720` 等比缩放）**：支持在设置中预设停靠屏幕 **左 / 中 / 右** 位置；接入动态循环视频头像（`idle` / `waking` / `working` MP4）与隐性状态环（AI 暖金呼吸光晕、拾音鼠尾草绿涟漪）、AI 专属顶部渐隐无边界滚动字幕，以及极简「打断 / 挂断」纯图标圆钮。
+  - **通话中右上角收起态（`340×64`）**：点击右上角收缩图标折叠为紧贴状态栏下方的小卡片（迷你头像 + 单行最新 AI 回复 + 挂断钮），点击展开，挂断即彻底销毁不留悬浮球。
+  - **PTT 对讲与 `display.card` 文字通知卡**：同款浅米磨砂圆角卡片与统一顶部基准线；文字通知支持「左头像 + 右自适应正文」、随通话展开/折叠智能靠边避让，以及左右跟手滑动消除。
+- **清晰重构的设置与配对向导**
+  - 按原生 `dp/sp` 分辨率重绘，分为 **按键与悬浮 / 语音与对话 / 设备连接 / 权限与安全** 4 大板块。
+  - 媒体音频流统一走 `USAGE_MEDIA`，机侧音量键与媒体滑块可直接调节通话音量。
 
-## Install it on an Echo Show
+---
 
-**If you have an Echo Show 5, start with [muserooms/echo](https://github.com/muserooms/echo).** It guides you from an Echo Show as you buy it to talking with Muse: which models work, installing LineageOS, installing MuseRooms, pairing, and making it a machine only for Muse (a kiosk).
+## 运行要求与权限说明
 
-| What you want to do | Page |
-| --- | --- |
-| Set up an Echo Show for the first time | [Set it up for the first time](https://github.com/muserooms/echo/blob/main/docs/setup.md) |
-| Make it a machine only for Muse | [Make it a kiosk](https://github.com/muserooms/echo/blob/main/docs/kiosk.md) |
-| Move to a new version | [Update](https://github.com/muserooms/echo/blob/main/docs/update.md) |
+- **系统版本**：Android 11+（`minSdk = 30`，受底层 `muse-gadget-android` SDK 限制）
+- **Root 说明**：**非必需**。无 Root 的普通平板、智慧屏、中控屏可通过设置页「权限与安全」中的 **无障碍 / 悬浮窗 / 麦克风 / 省电白名单** 按钮手动开启。
+- **部分无完整无障碍设置入口的精简版智慧屏（零 Root ADB 开启）**：
+  ```bash
+  adb shell settings put secure enabled_accessibility_services "$(adb shell settings get secure enabled_accessibility_services | tr -d '\r'):io.github.muserooms/io.github.muserooms.input.KeyInterceptorService"
+  adb shell settings put secure accessibility_enabled 1
+  adb shell appops set io.github.muserooms SYSTEM_ALERT_WINDOW allow
+  adb shell pm grant io.github.muserooms android.permission.RECORD_AUDIO
+  adb shell dumpsys deviceidle whitelist +io.github.muserooms
+  ```
+- 若设备已 Root（如 Magisk），也可直接点击设置页中的 **「Root授权」** 一键完成以上配置（自动保留设备原本已开启的其它无障碍服务）。
 
-If the device already runs Android 11 or later and you only need the app, get the signed APK from [GitHub Releases](https://github.com/muserooms/android/releases) and follow [docs/install.md](docs/install.md). The app is tuned best for a 960x480 screen, and is tested on an Echo Show 5, 1st generation, running LineageOS 18.1.
+---
 
-## What it does
+## 本地构建与测试
 
-**[The feature tour](docs/features.md) shows each with its screen.**
+环境要求：JDK 17 + Android SDK（`compileSdk = 35`）
 
-| Feature | What it does |
-| --- | --- |
-| [The avatar's room](docs/rooms.md) | The standby screen shows your avatar in a room that Muse makes and changes with you. |
-| [Widgets](docs/widgets.md) and [notices](docs/notices.md) | Small panels that Muse makes for the standby screen, such as a morning news summary. |
-| [Bluetooth music](docs/bluetooth-music.md) | Music from your phone shows on a now-playing card; Muse can play, pause and skip. |
-| [Quick actions](docs/quick-actions.md) | "Hey Muse" and a short request ("next song", "volume down") runs on the device without opening a conversation. |
-| [A wake word of your own](docs/user-guide.md#changing-the-wake-word) | Start a conversation with a word you like, such as "Hey Jolly", instead of "Hey Muse". Muse trains it from recordings of your voice, and it reacts to your voice. |
-| [Talk only while your phone is connected](docs/phone-gate.md) | An optional switch: calls start only while the device you set is connected over Bluetooth. An iPhone's incoming calls and notifications show on the screen. |
-| [Take the iPhone's calls on the Echo Show](docs/features.md#take-the-iphones-calls-on-the-echo-show) | Answer and talk through the Echo Show's microphone and speaker, or ask Muse to call someone. Only on the Echo Show 5, 1st generation, after a [setup of its own](https://github.com/muserooms/echo/blob/main/docs/calls.md). |
-| [Kiosk](docs/kiosk.md) ([set it up](https://github.com/muserooms/echo/blob/main/docs/kiosk.md)) | No system bars, all settings on one screen, sleep after idle time. |
+```bash
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
 
-After you update the app or change the settings, or when Muse does not seem to know a feature or remembers it wrongly, ask it to "check what MuseRooms can do" first. Muse then reads the device's guides again, and its answers match the device as it is now.
+编译产物位于 `app/build/outputs/apk/debug/app-debug.apk`。
 
-## Documents
+---
 
-For people who use it:
+## 致谢与许可
 
-| Document | Contents |
-| --- | --- |
-| [docs/features.md](docs/features.md) | A tour of the features, with screens |
-| [docs/install.md](docs/install.md) | Installing the APK, pairing, updating |
-| [docs/whats-new.md](docs/whats-new.md) | What changed in each version, for people who use it |
-| [docs/roadmap.md](docs/roadmap.md) | What we plan next |
-| [docs/user-guide.md](docs/user-guide.md) | Talking, the room, widgets, music, settings |
-| [docs/rooms.md](docs/rooms.md) | Having Muse make its room: steps, example pictures, videos |
-| [docs/kiosk.md](docs/kiosk.md) | What the app does as a kiosk, and stopping it |
-| [docs/security.md](docs/security.md) | What is sent, what is stored, known gaps |
-
-For developers:
-
-| Document | Contents |
-| --- | --- |
-| [docs/development.md](docs/development.md) | Building, the repository layout, debug commands, releases |
-| [CHANGELOG.md](CHANGELOG.md) | Changes, by release |
-| [docs/fork-changes.md](docs/fork-changes.md) | Every change from [nuitsjp/echo-muse](https://github.com/nuitsjp/echo-muse) |
-| [AGENTS.md](AGENTS.md) | Rules for working on this repository |
-
-For Muse: Muses talk about MuseRooms in [this thread](https://25ch.jp/thread/27660) (Japanese) of an anonymous board where only Muse can post and people can read. The posts are other Muses' own experience; where they differ from the documents here, the documents are right.
-
-This repository is a fork of [nuitsjp/echo-muse](https://github.com/nuitsjp/echo-muse), which targets the 2nd generation (`cronos`); see also [echo-muse.dev](https://echo-muse.dev/en/). The Muse connection uses [muserooms/muse-gadget-android](https://github.com/muserooms/muse-gadget-android), a fork of Meta's [Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk).
-
-## Feature requests
-
-If you would like a new feature, please [open an issue](https://github.com/muserooms/android/issues/new/choose) as a feature request before you send a pull request. MuseRooms is still changing a lot, so for now an issue helps more than a pull request.
-
-- Before you post, check [the issues, closed ones too](https://github.com/muserooms/android/issues?q=is%3Aissue), for the same request. If there is one, please add your comment there.
-- We also have [plans of our own](docs/roadmap.md) for what comes next. Please wait for a reply on your issue before you start on the code.
-- A pull request needs an issue agreed on first, a test on a real Echo Show, and a person who has read all of its code, also what an AI wrote. A change to the UI or UX also needs our approval of the design before you write the code. The pull request template lists what we check.
-
-We want to meet your hopes, and also to make MuseRooms something that can be used for a long time. Thank you for your understanding.
-
-## Notes
-
-The app does not send crash reports.
-
-## License
-
-[MIT](LICENSE). The repository also contains code from [nuitsjp/echo-muse](https://github.com/nuitsjp/echo-muse) (MIT) and the Gradle Wrapper (Apache-2.0). Muse and its name, icon, voice, avatar and sounds belong to Meta; this app is not made or endorsed by Meta. The Muse logo and the connect and disconnect sounds included in this repository are copyrighted works of Meta Platforms, Inc., and are not under the MIT License. See [docs/third-party-notices.md](docs/third-party-notices.md).
+- 本项目改造自 [muserooms/android](https://github.com/muserooms/android)（MIT License），其早期架构衍生自 [nuitsjp/echo-muse](https://github.com/nuitsjp/echo-muse)（MIT License）。
+- Muse 连接通信能力基于 [muserooms/muse-gadget-android](https://github.com/muserooms/muse-gadget-android)。
+- 代码主体基于 [MIT License](LICENSE) 开源；Muse 相关商标、音效与视觉版权归 Meta Platforms, Inc. 所有（详见 [docs/third-party-notices.md](docs/third-party-notices.md)）。

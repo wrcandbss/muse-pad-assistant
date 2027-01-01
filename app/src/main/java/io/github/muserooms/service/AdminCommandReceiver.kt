@@ -26,7 +26,7 @@ class AdminCommandReceiver : BroadcastReceiver() {
 
         /** What [work] came to, or that it still goes on after [ANSWER_MS]. The work itself is not stopped. */
         internal suspend fun answerSoon(work: Deferred<String>, ms: Long = ANSWER_MS): String =
-            withTimeoutOrNull(ms) { work.await() } ?: "still going on; see the log (AppUpdater) for how it ends"
+            withTimeoutOrNull(ms) { work.await() } ?: "timed out"
     }
 
     override fun onReceive(context: Context, intent: Intent?) {

@@ -2,6 +2,7 @@ package io.github.muserooms.ui.call
 
 import io.github.muserooms.service.USER_LINE
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,13 +27,14 @@ class CaptionTextTest {
     }
 
     @Test
-    fun `the captions ease toward the newest line and always arrive`() {
-        assertTrue(captionStep(300, 16) in 1 until 300)
-        assertTrue(captionStep(300, 64) > captionStep(300, 16))
-        assertEquals(1, captionStep(2, 1))
-        assertEquals(-1, captionStep(-2, 1))
-        var left = 300
-        repeat(200) { if (left > 1) left -= captionStep(left, 16) }
-        assertEquals(1, left)
+    fun `AI-only caption helper excludes user turns, keeps punctuation attached, and flags latest`() {
+        val raw = "${USER_LINE}Hi\n\nFirst reply.\n\n${USER_LINE}Next?\n\nSecond reply。"
+        val ai = aiCaptionParagraphs(raw)
+        assertEquals(2, ai.size)
+        assertFalse(ai[0].latest)
+        assertTrue(ai[0].text.contains("First reply\u2060."))
+        assertTrue(ai[1].latest)
+        assertTrue(ai[1].text.contains("Second reply\u2060。"))
+        assertEquals("Second reply。", latestAiCaptionLine(raw))
     }
 }

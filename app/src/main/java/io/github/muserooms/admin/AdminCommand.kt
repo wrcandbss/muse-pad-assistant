@@ -13,5 +13,4 @@ internal class AdminCommand(
 )
 
 /** Every action [AdminCommandReceiver] takes. A new one goes into the file of its group. */
-internal val ADMIN_COMMANDS: Map<String, AdminCommand> =
-    CONVERSATION_ADMIN + KIOSK_ADMIN + UPDATE_ADMIN + WAKE_WORD_ADMIN + MUSE_ADMIN + PHONE_ADMIN + PREVIEW_ADMIN
+internal val ADMIN_COMMANDS: Map<String, AdminCommand> = CONVERSATION_ADMIN

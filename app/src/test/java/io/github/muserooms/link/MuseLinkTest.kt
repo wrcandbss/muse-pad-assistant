@@ -12,7 +12,6 @@ import io.github.muserooms.service.MuseRoomsRuntime
 import io.github.muserooms.service.MuseRoomsUiState
 import io.github.muserooms.service.ServiceEventsTest
 import io.github.muserooms.talk.EndCallSender
-import io.github.muserooms.wake.WakeCallGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +47,7 @@ class MuseLinkTest {
     private val texts = AppTexts { null }
     private val room = Room()
     private val links = LinkCoordinator(scope, { store }, { true }, { false }, { false }, MuseRoomsRuntime::buildDeviceDescription)
-    private val endCalls = EndCallSender(scope, state, { store }, { null }, WakeCallGuard(), texts, {})
+    private val endCalls = EndCallSender(scope, state, { store }, { null }, texts, {})
     private val link = MuseLink(scope, state, Any(), { store }, { temp.root }, links, endCalls, texts, room)
 
     @Before fun paired() { store.saveNewPairing(testPairing("owner")) }

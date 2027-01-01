@@ -48,4 +48,8 @@ internal object EndWords {
         val t = text.lowercase().filter { it.isLetterOrDigit() || it == 'ー' || it == '〜' || it == '~' }
         return t.replace(Regex("[ー〜~]+"), "")
     }
+
+    /** Strips a leading "Hey Muse / ねえミューズ / ミューズ" so direct phrases still match cleanly. */
+    internal fun stripWake(text: String): String =
+        text.trim().replace(Regex("^(?:ねえ|ねぇ|ヘイ|おい)?\\s*ミューズ[、,\\s]+|^hey[,\\s]+muse[、,\\s]+|^muse[、,\\s]+", RegexOption.IGNORE_CASE), "")
 }

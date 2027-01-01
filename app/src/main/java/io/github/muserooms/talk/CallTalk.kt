@@ -13,15 +13,12 @@ import io.github.muserooms.muse.protocol.VoicePcmSink
 import io.github.muserooms.muse.protocol.VoicePcmSource
 import io.github.muserooms.muse.rtc.VideoCall
 import io.github.muserooms.muse.rtc.VideoH264Sink
-import io.github.muserooms.muse.wakeword.PreRollFrameBuffer
-import io.github.muserooms.notice.PhoneNotices
 import io.github.muserooms.service.CallDiagnostics
 import io.github.muserooms.service.CallPhase
 import io.github.muserooms.service.MuseRoomsUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -36,11 +33,7 @@ internal class CallTalk(
     private val links: LinkCoordinator,
     private val controlLink: () -> OwnedControlSession?,
     private val ends: EndCallSender,
-    private val quick: QuickRequests,
     private val device: CallDevice,
-    private val preRollBuffer: PreRollFrameBuffer,
-    /** Pinged by the mic loop after each frame. */
-    private val frameReady: ReceiveChannel<Unit>,
     private val words: Words,
     private val newSessions: (CallRequest) -> FreshSessions,
     private val newCall: (CallSetup) -> RealtimeCall,
@@ -49,8 +42,6 @@ internal class CallTalk(
 ) : Conversation.Talk {
     /** What the owner's words do besides the talk with Muse. */
     interface Words {
-        /** The first words end the phone call that is held; true when they did. */
-        fun endPhoneCall(said: String, callGen: Long): Boolean
         /** They ask for another chat; true when the conversation moves there. */
         fun changeChat(said: String): Boolean
         /** The answer to Muse's call: yes, no, or null when they do not say which. */
@@ -71,6 +62,7 @@ internal class CallTalk(
     private val ownerKey = request.ownerKey
     private val callStartMs = elapsedMs()
     private var speaker: CallDevice.Speaker? = null
+    private var mic: CallDevice.Mic? = null
     private var loudVoice: LoudVoice? = null
     private var voiceLinkStop: CompletableDeferred<Unit>? = null
     private var admissionSent = false
@@ -118,19 +110,42 @@ internal class CallTalk(
 
     /** The speaker, the microphone and what follows the events; null when the call was hung up meanwhile. */
     private fun openMedia(): Media? {
-        val created = device.openSpeaker()
-        if (!calls.choose(callGen, on = { speaker = created }, off = { created.closer.close() })) return null
+        val createdSpeaker = device.openSpeaker()
+        val pttFrames = request.pttFrames
+        val createdMic = if (pttFrames != null) {
+            CallDevice.Mic(PttPcmSource(pttFrames) { calls.isOn(callGen) }, java.io.Closeable {})
+        } else {
+            try {
+                device.openMic()
+            } catch (e: Exception) {
+                createdSpeaker.closer.close()
+                throw e
+            }
+        }
+        if (!calls.choose(
+                callGen,
+                on = {
+                    speaker = createdSpeaker
+                    mic = createdMic
+                },
+                off = {
+                    createdMic.closer.close()
+                    createdSpeaker.closer.close()
+                },
+            )
+        ) return null
         // On a phone too: beside the chimes and the media the voice is quiet as it comes.
-        val louder = LoudVoice(created.sink).also { loudVoice = it }
+        val louder = LoudVoice(createdSpeaker.sink).also { loudVoice = it }
 
-        val pcmSource = CallInput(preRollBuffer, frameReady) { calls.isOn(callGen) }
+        val startMuteUntil = if (pttFrames != null) 0L else request.startedAt + device.startSoundMs()
+        val pcmSource = CallInput(createdMic.source, { calls.isOn(callGen) }, startMuteUntil, elapsedMs)
         val silenceTimer = silenceTimer()
         calls.silenceTimer = silenceTimer
-        val events = events(silenceTimer)
+        val events = events(silenceTimer, pcmSource, ptt = pttFrames != null)
 
         // Muse's first words come on the voice call, which can ask for them.
         // The call that hears the answer to Muse's call is voice only: it reads the owner's words.
-        val useVideoCall = _state.value.videoCallEnabled && !request.greeting && !request.answering && !_state.value.museCalling
+        val useVideoCall = pttFrames == null && _state.value.videoCallEnabled && !request.greeting && !request.answering && !_state.value.museCalling
         resetVideo()
         return Media(pcmSource, louder, silenceTimer, events, useVideoCall)
     }
@@ -147,18 +162,17 @@ internal class CallTalk(
         }
     }
 
-    private fun events(silenceTimer: CallSilenceTimer) = CallCoordinator(
+    private fun events(silenceTimer: CallSilenceTimer, pcmSource: CallInput, ptt: Boolean) = CallCoordinator(
         _state, { calls.isOn(callGen) }, silenceTimer,
         onEndWord = { appScope.launch { words.hangUp("end_word") } },
-        onQuickAction = { said -> words.endPhoneCall(said, callGen) || request.byWake && quick.take(said, request.startedAt, callGen, ownerKey) },
+        onQuickAction = { false },
         onChatWords = words::changeChat,
-        onTalk = { quick.showTalk(callGen) },
-        onMoreSaid = { quick.moreSaid(callGen) },
+        onTalk = {},
+        onMoreSaid = {},
         onMuseAnswer = { yes -> appScope.launch { if (calls.isOn(callGen)) words.answerMuse(yes, callGen) } },
     ) {
-        // After the wake word the user may still be speaking: no sound, nothing cut.
-        if (!request.byWake) {
-            preRollBuffer.muteUntil(elapsedMs() + READY_CHIME_MUTE_MS)
+        if (!ptt) {
+            pcmSource.muteUntil(elapsedMs() + READY_CHIME_MUTE_MS)
             device.playReady()
         }
     }
@@ -181,7 +195,7 @@ internal class CallTalk(
             session = { controlLink()?.takeIf { it.ownerKey == ownerKey && it.session.vmId == session.vmId }?.session },
             speaking = { _state.value.callPhase == CallPhase.SPEAKING },
         ) { m ->
-            (calls.isOn(callGen) && !_state.value.museCalling && media.events.onMessage(m)).also { if (it) PhoneNotices.dropShownInConversation() }
+            calls.isOn(callGen) && !_state.value.museCalling && media.events.onMessage(m)
         }
         val following = appScope.launch { thread.follow(request.destination) }
         val reason = try {
@@ -195,6 +209,10 @@ internal class CallTalk(
 
     override fun close() {
         voiceLinkStop?.complete(Unit)
+        try {
+            mic?.closer?.close()
+        } catch (_: Exception) {
+        }
         try {
             speaker?.closer?.close()
             loudVoice?.ended()
